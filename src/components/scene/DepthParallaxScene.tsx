@@ -18,6 +18,7 @@ interface DepthParallaxSceneProps {
   settings: ComfortSettings
   parallaxOffsetRef: MutableRefObject<THREE.Vector2>
   zoomFactorRef: MutableRefObject<number>
+  transitionRef: MutableRefObject<number>
   onReady?: () => void
   onError?: (message: string) => void
 }
@@ -27,19 +28,18 @@ export function DepthParallaxScene({
   settings,
   parallaxOffsetRef,
   zoomFactorRef,
+  transitionRef,
   onReady,
   onError,
 }: DepthParallaxSceneProps) {
-  const { gl, viewport } = useThree()
+  const { gl, size } = useThree()
   const materialRef = useRef<THREE.ShaderMaterial | null>(null)
   const [colorTexture, setColorTexture] = useState<THREE.Texture | null>(null)
   const [depthTexture, setDepthTexture] = useState<THREE.Texture | null>(null)
   const [aspect, setAspect] = useState(scene.aspectRatio || 16 / 9)
-
   const colorTexRef = useRef<THREE.Texture | null>(null)
   const depthTexRef = useRef<THREE.Texture | null>(null)
 
-  // Rasm va chuqurlik xaritasini xavfsiz yuklash (memory-leak'siz disposal bilan)
   useEffect(() => {
     let cancelled = false
     let createdColor: THREE.Texture | null = null
@@ -51,23 +51,23 @@ export function DepthParallaxScene({
         const img = await loadImageElement(scene.imageUrl)
         if (cancelled) return
 
-        const tex = new THREE.Texture(img)
-        createdColor = configurePhotoTexture(tex, maxAniso, true)
+        createdColor = configurePhotoTexture(new THREE.Texture(img), maxAniso, true)
 
-        let depthTex: THREE.Texture
         if (scene.depthUrl) {
           const depthImg = await loadImageElement(scene.depthUrl)
           if (cancelled) {
             disposeTextureSafe(createdColor)
             return
           }
-          depthTex = configurePhotoTexture(new THREE.Texture(depthImg), Math.min(4, maxAniso), false)
+          createdDepth = configurePhotoTexture(
+            new THREE.Texture(depthImg),
+            Math.min(4, maxAniso),
+            false,
+          )
         } else {
-          // Qurilmaning o'zida tezkor va silliq chuqurlik xaritasi yaratish
           const depthCanvas = estimateDepthCanvasFromImage(img, img.naturalWidth, img.naturalHeight)
-          depthTex = configurePhotoTexture(new THREE.CanvasTexture(depthCanvas), 4, false)
+          createdDepth = configurePhotoTexture(new THREE.CanvasTexture(depthCanvas), 4, false)
         }
-        createdDepth = depthTex
 
         setAspect(img.naturalWidth / Math.max(1, img.naturalHeight))
         disposeTextureSafe(colorTexRef.current)
@@ -87,14 +87,12 @@ export function DepthParallaxScene({
     }
 
     void load()
-
     return () => {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene.imageUrl, scene.depthUrl, gl])
 
-  // Unmount bo'lganda GPU xotirasini tozalash
   useEffect(() => {
     return () => {
       disposeTextureSafe(colorTexRef.current)
@@ -104,35 +102,39 @@ export function DepthParallaxScene({
     }
   }, [])
 
-  // Ekran o'lchamiga qarab suratni kesmasdan va chetlari ko'rinmaydigan darajada keng ko'rsatish
+  // Tabiiy keng kadr (oldingi 1.48x ortiqcha kesish tuzatildi!)
+  // Plane z = -0.35 da joylashadi, kamera z ≈ 3.5..4.4 atrofida.
   const planeSize = useMemo(() => {
-    const viewAspect = viewport.width / Math.max(0.01, viewport.height)
-    const overscan = 1.48
-    const baseHeight = Math.max(viewport.height * overscan, 6.2)
-    let width = baseHeight * aspect
-    let height = baseHeight
+    const viewAspect = size.width / Math.max(1, size.height)
+    const distance = 5.4
+    const vFovRad = (settings.fov * Math.PI) / 180
+    const visibleHeight = 2 * Math.tan(vFovRad / 2) * distance
+    const visibleWidth = visibleHeight * viewAspect
 
-    if (viewAspect < aspect) {
-      height = Math.max(baseHeight, (viewport.width * overscan) / Math.max(0.2, aspect))
+    // Faqat juda oz xavfsiz chet (1.16x) — rasm to'liq nafas oladi!
+    const overscan = 1.16
+    let width = visibleWidth * overscan
+    let height = width / Math.max(0.2, aspect)
+
+    if (height < visibleHeight * overscan) {
+      height = visibleHeight * overscan
       width = height * aspect
-    } else {
-      width = Math.max(width, viewport.width * overscan)
-      height = width / Math.max(0.2, aspect)
     }
     return { width, height }
-  }, [viewport.width, viewport.height, aspect])
+  }, [size.width, size.height, aspect, settings.fov])
 
   const uniforms = useMemo(
     () => ({
       uColorMap: { value: null as THREE.Texture | null },
       uDepthMap: { value: null as THREE.Texture | null },
       uParallaxOffset: { value: new THREE.Vector2(0, 0) },
-      uDepthScale: { value: 0.78 },
-      uMeshDisplacement: { value: 0.42 },
-      uCurvature: { value: 0.24 },
-      uZoom: { value: 1.06 },
+      uDepthScale: { value: 1.05 },
+      uMeshDisplacement: { value: 0.62 },
+      uCurvature: { value: 0.34 },
+      uZoom: { value: 1.04 },
       uTime: { value: 0 },
       uAtmosphere: { value: 1.0 },
+      uTransition: { value: 0 },
     }),
     [],
   )
@@ -160,15 +162,14 @@ export function DepthParallaxScene({
       settings.subtleAtmosphere ? 1.0 : 0.0,
       0.05,
     )
+    mat.uniforms.uTransition.value = transitionRef.current
   })
 
-  if (!colorTexture || !depthTexture) {
-    return null
-  }
+  if (!colorTexture || !depthTexture) return null
 
   return (
-    <mesh position={[0, 0, 0]} frustumCulled={false}>
-      <planeGeometry args={[planeSize.width, planeSize.height, 96, 64]} />
+    <mesh position={[0, 0, -0.35]} frustumCulled={false}>
+      <planeGeometry args={[planeSize.width, planeSize.height, 112, 72]} />
       <shaderMaterial
         ref={materialRef}
         vertexShader={DEPTH_PARALLAX_VERTEX_SHADER}

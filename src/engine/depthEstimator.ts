@@ -1,21 +1,19 @@
 /**
- * Qurilmaning o'zida ishlovchi, tezkor va silliq Fotorealistik Chuqurlik Xaritasi (Depth Map)
- * yaratish moduli.
+ * Yaxshilangan, qirralarga sezgir (edge-aware) Fotorealistik Chuqurlik Xaritasi.
  *
- * Maqsad: Oddiy 2D suratni buzib yubormasdan (warping/tearing artifactsiz),
- * tabiiy istiqbol (perspective) va mahalliy tekstura aniqligiga asoslangan
- * sokin, ishonchli chuqurlik xaritasi yaratish.
- *
- * Konvensiya: Oq (1.0) = kameraga yaqin, Qora (0.0) = uzoq (osmon / ufq).
+ * Oldingi versiyaga nisbatan farqi:
+ * - Keskinroq, lekin silliq 3D ajralish (ustun, daraxt, bino, yo'l, ufq va osmon aniq farqlanadi).
+ * - Haddan tashqari xiralashtirish olib tashlangan — yurish paytida haqiqiy fazo hissi beradi.
+ * - Konvensiya: Oq (1.0) = kameraga yaqin, Qora (0.0) = uzoq (osmon / ufq).
  */
 
-const DEPTH_MAX_DIM = 384
+const DEPTH_MAX_DIM = 448
 
 function clamp01(value: number): number {
   return value < 0 ? 0 : value > 1 ? 1 : value
 }
 
-function boxBlurPass(
+function fastBoxBlur(
   src: Float32Array,
   dst: Float32Array,
   width: number,
@@ -24,31 +22,29 @@ function boxBlurPass(
 ): void {
   const temp = new Float32Array(width * height)
 
-  // Gorizontal o'tish
   for (let y = 0; y < height; y++) {
-    const rowOffset = y * width
+    const row = y * width
     let sum = 0
     let count = 0
     for (let x = 0; x <= radius && x < width; x++) {
-      sum += src[rowOffset + x]
+      sum += src[row + x]
       count++
     }
     for (let x = 0; x < width; x++) {
-      temp[rowOffset + x] = sum / count
-      const leftIdx = x - radius
-      const rightIdx = x + radius + 1
-      if (leftIdx >= 0) {
-        sum -= src[rowOffset + leftIdx]
+      temp[row + x] = sum / count
+      const left = x - radius
+      const right = x + radius + 1
+      if (left >= 0) {
+        sum -= src[row + left]
         count--
       }
-      if (rightIdx < width) {
-        sum += src[rowOffset + rightIdx]
+      if (right < width) {
+        sum += src[row + right]
         count++
       }
     }
   }
 
-  // Vertikal o'tish
   for (let x = 0; x < width; x++) {
     let sum = 0
     let count = 0
@@ -58,14 +54,14 @@ function boxBlurPass(
     }
     for (let y = 0; y < height; y++) {
       dst[y * width + x] = sum / count
-      const topIdx = y - radius
-      const bottomIdx = y + radius + 1
-      if (topIdx >= 0) {
-        sum -= temp[topIdx * width + x]
+      const top = y - radius
+      const bottom = y + radius + 1
+      if (top >= 0) {
+        sum -= temp[top * width + x]
         count--
       }
-      if (bottomIdx < height) {
-        sum += temp[bottomIdx * width + x]
+      if (bottom < height) {
+        sum += temp[bottom * width + x]
         count++
       }
     }
@@ -85,105 +81,116 @@ export function estimateDepthCanvasFromImage(
   workCanvas.width = width
   workCanvas.height = height
   const ctx = workCanvas.getContext('2d', { willReadFrequently: true })
-  if (!ctx) {
-    return workCanvas
-  }
+  if (!ctx) return workCanvas
 
   ctx.drawImage(image, 0, 0, width, height)
   const imgData = ctx.getImageData(0, 0, width, height)
   const pixels = imgData.data
-
   const total = width * height
-  const luminance = new Float32Array(total)
-  const blueDominance = new Float32Array(total)
+
+  const lum = new Float32Array(total)
+  const skyProb = new Float32Array(total)
 
   for (let i = 0; i < total; i++) {
     const p = i * 4
     const r = pixels[p] / 255
     const g = pixels[p + 1] / 255
     const b = pixels[p + 2] / 255
-    luminance[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    // Osmon hududlarini nozik ajratish (yorqin va ko'kish-och qism)
-    const maxRgb = Math.max(r, g, b)
-    const minRgb = Math.min(r, g, b)
-    const saturation = maxRgb > 0.001 ? (maxRgb - minRgb) / maxRgb : 0
-    blueDominance[i] =
-      b >= r * 0.96 && luminance[i] > 0.52 ? clamp01((b - r * 0.85) * 2.2 + saturation * 0.4) : 0
+    const yLum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    lum[i] = yLum
+
+    const maxC = Math.max(r, g, b)
+    const minC = Math.min(r, g, b)
+    const sat = maxC > 0.001 ? (maxC - minC) / maxC : 0
+    // Osmon/uzoq havo aniqlash (yorqin ko'k yoki och bulutli tepa hudud)
+    const isBrightBlue = b >= r * 0.94 && yLum > 0.48
+    const isHazyWhite = yLum > 0.78 && sat < 0.16
+    skyProb[i] = isBrightBlue ? clamp01((b - r * 0.82) * 2.4 + sat * 0.35) : isHazyWhite ? 0.65 : 0
   }
 
-  const rawDepth = new Float32Array(total)
+  const raw = new Float32Array(total)
+  const detailMap = new Float32Array(total)
 
-  // Perspektiv va mahalliy tekstura energiyasini birlashtirish
   for (let y = 0; y < height; y++) {
     const ny = y / (height - 1) // 0 = tepa, 1 = past
-    // Zamin/hovli sathi (pastda) yaqin, ufq (0.45 atrofida) chuqur, tepa biroz yaqinroq (daraxt/ayvon)
-    const groundPrior = Math.pow(ny, 1.35) * 0.92
-    const horizonDepth = 1.0 - Math.exp(-Math.pow((ny - 0.42) / 0.22, 2)) * 0.22
+    // Zamin: ko'z sathidan pastda tez yaqinlashadi
+    const groundPrior = ny > 0.46 ? Math.pow((ny - 0.46) / 0.54, 1.15) * 0.98 : 0
+    // Ko'cha / xona chuqurligi: ufq markazida chuqur, yon devor/binolar yaqin
+    const horizonBell = Math.exp(-Math.pow((ny - 0.44) / 0.2, 2))
 
     for (let x = 0; x < width; x++) {
       const nx = x / (width - 1)
-      const cx = (nx - 0.5) * 2.0 // -1..1
+      const cx = (nx - 0.5) * 2.0
       const idx = y * width + x
 
-      // Yon devorlar va daraxtlar perspektivi (chetlari markazdan yaqinroq)
-      const corridorPrior = Math.pow(Math.abs(cx), 1.6) * (0.28 + (1.0 - Math.abs(ny - 0.48)) * 0.14)
+      const sideWalls = Math.pow(Math.abs(cx), 1.45) * (0.48 + (1.0 - Math.abs(ny - 0.5)) * 0.22)
+      const skyMask = ny < 0.58 ? Math.pow(1.0 - ny / 0.58, 0.85) * skyProb[idx] : 0
 
-      // Mahalliy kontrast (o'tkir detallar odatda kameraga yaqinroq)
-      let localDetail = 0
-      if (x > 1 && x < width - 2 && y > 1 && y < height - 2) {
-        const dx = Math.abs(luminance[idx + 1] - luminance[idx - 1])
-        const dy = Math.abs(luminance[idx + width] - luminance[idx - width])
-        const dx2 = Math.abs(luminance[idx + 2] - luminance[idx - 2])
-        const dy2 = Math.abs(luminance[idx + width * 2] - luminance[idx - width * 2])
-        localDetail = clamp01((dx + dy + 0.5 * (dx2 + dy2)) * 1.45)
+      // Tepa qismdagi soyali daraxt / shiypon / bino qirralarini oldinda ushlash
+      const overhang = ny < 0.4 ? (1.0 - lum[idx]) * (1.0 - skyMask) * 0.48 : 0
+
+      // Ko'p masshtabli aniqlik (keskin detallar yaqinroq obyekt)
+      let detail = 0
+      if (x > 2 && x < width - 3 && y > 2 && y < height - 3) {
+        const g1 =
+          Math.abs(lum[idx + 1] - lum[idx - 1]) + Math.abs(lum[idx + width] - lum[idx - width])
+        const g2 =
+          Math.abs(lum[idx + 3] - lum[idx - 3]) +
+          Math.abs(lum[idx + width * 3] - lum[idx - width * 3])
+        detail = clamp01(g1 * 1.8 + g2 * 1.1)
       }
+      detailMap[idx] = detail
 
-      // Osmonni uzoq fonga surish (faqat yuqori 60% da)
-      const skyMask = ny < 0.62 ? (1.0 - ny / 0.62) * blueDominance[idx] : 0
+      // Markaziy "yo'lak" (tunnel) chuqurligi: ufq tomon ketadigan yo'llarda ajoyib parallax
+      const centerDepthCut = Math.exp(-Math.pow(cx / 0.48, 2)) * horizonBell * 0.34
 
-      // Tepa qismdagi yorqin qismni uzoqlashtirish, lekin soyali daraxt shoxlarini yaqinda qoldirish
-      const canopyLift = ny < 0.36 ? (1.0 - luminance[idx]) * (1.0 - skyMask) * 0.24 : 0
-
-      const combined =
-        groundPrior * 0.64 +
-        corridorPrior * 0.38 +
-        canopyLift +
-        localDetail * 0.14 +
-        (horizonDepth - 0.78) * 0.22 -
-        skyMask * 0.42
-
-      rawDepth[idx] = clamp01(combined)
+      raw[idx] = clamp01(
+        0.16 +
+          groundPrior * 0.72 +
+          sideWalls * 0.44 +
+          overhang -
+          centerDepthCut -
+          skyMask * 0.55,
+      )
     }
   }
 
-  // Ko'p bosqichli silliqlash (keskin sinish va multfilm effektisiz tabiiy relyef)
-  const blurA = new Float32Array(total)
-  const blurB = new Float32Array(total)
-  boxBlurPass(rawDepth, blurA, width, height, 6)
-  boxBlurPass(blurA, blurB, width, height, 10)
-  boxBlurPass(blurB, blurA, width, height, 14)
+  // O'rtacha silliqlash (eskidek loyqa bo'lmaydi, lekin qirralarda yirtilish ham bo'lmaydi)
+  const blurBase = new Float32Array(total)
+  const blurMid = new Float32Array(total)
+  const blurDetail = new Float32Array(total)
 
-  // Dinamik diapazonni yumshoq normallashtirish (min/max 2%..98% kesish)
-  const sampleStep = Math.max(1, Math.floor(total / 4096))
+  fastBoxBlur(raw, blurBase, width, height, 4)
+  fastBoxBlur(blurBase, blurMid, width, height, 6)
+  fastBoxBlur(detailMap, blurDetail, width, height, 3)
+
+  // Asosiy perspektivga mahalliy detal relyefini qayta qo'shish
+  const combined = new Float32Array(total)
+  for (let i = 0; i < total; i++) {
+    const isSky = i / total < 0.56 ? skyProb[i] : 0
+    combined[i] = clamp01(blurMid[i] + blurDetail[i] * 0.24 * (1.0 - isSky))
+  }
+
+  // Yumshoq normallashtirish (2%..98%)
+  const step = Math.max(1, Math.floor(total / 4096))
   const samples: number[] = []
-  for (let i = 0; i < total; i += sampleStep) {
-    samples.push(blurA[i])
+  for (let i = 0; i < total; i += step) {
+    samples.push(combined[i])
   }
   samples.sort((a, b) => a - b)
-  const pLow = samples[Math.floor(samples.length * 0.03)] ?? 0
-  const pHigh = samples[Math.floor(samples.length * 0.97)] ?? 1
-  const span = Math.max(0.15, pHigh - pLow)
+  const pLow = samples[Math.floor(samples.length * 0.02)] ?? 0
+  const pHigh = samples[Math.floor(samples.length * 0.98)] ?? 1
+  const span = Math.max(0.18, pHigh - pLow)
 
   const out = imgData.data
   for (let i = 0; i < total; i++) {
-    const normalized = clamp01((blurA[i] - pLow) / span)
-    // Yumshoq S-egri chiziq — markaziy chuqurlikni tabiiy saqlash
-    const smooth = normalized * normalized * (3 - 2 * normalized)
-    const byteVal = Math.round(smooth * 255)
+    const n = clamp01((combined[i] - pLow) / span)
+    const curved = Math.pow(n, 0.92)
+    const v = Math.round(curved * 255)
     const p = i * 4
-    out[p] = byteVal
-    out[p + 1] = byteVal
-    out[p + 2] = byteVal
+    out[p] = v
+    out[p + 1] = v
+    out[p + 2] = v
     out[p + 3] = 255
   }
 

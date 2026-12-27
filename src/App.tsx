@@ -9,38 +9,29 @@ import {
 import { ErrorBoundary } from './components/common/ErrorBoundary'
 import { TourCanvas } from './components/scene/TourCanvas'
 import { SettingsDrawer } from './components/ui/SettingsDrawer'
-import { TopBar } from './components/ui/TopBar'
-import { TouchControls } from './components/ui/TouchControls'
+import { TourHud } from './components/ui/TourHud'
 import { UploadOverlay } from './components/ui/UploadOverlay'
-import { WelcomeHint } from './components/ui/WelcomeHint'
+import { UploadStudio } from './components/ui/UploadStudio'
+import { WelcomeScreen } from './components/ui/WelcomeScreen'
 import { detectRecommendedViewMode } from './engine/textureUtils'
 import { ambientAudio } from './services/ambientAudio'
 import { requestRemoteDepthMap } from './services/sceneApi'
-import type {
-  ComfortSettings,
-  MoveInputState,
-  SampleSceneDefinition,
-  SceneAsset,
-  SecurityNotice,
-  ViewMode,
+import {
+  MAX_TOUR_SCENES,
+  type ComfortSettings,
+  type MoveInputState,
+  type SceneAsset,
+  type SecurityNotice,
+  type TourStage,
+  type ViewMode,
 } from './types/scene'
 import { safeRevokeObjectUrl, validateAndSanitizeImage } from './utils/security'
 
-const SAMPLE_SCENES: SampleSceneDefinition[] = [
-  {
-    id: 'sample-hovli',
-    title: 'Quyoshli o‘zbek hovlisi',
-    subtitle: 'Namuna surat · 3D Chuqurlik',
-    imageUrl: '/samples/hovli.jpg',
-    recommendedMode: 'depth-parallax',
-  },
-]
-
-const INITIAL_SCENE: SceneAsset = {
-  id: SAMPLE_SCENES[0].id,
-  title: SAMPLE_SCENES[0].title,
-  subtitle: SAMPLE_SCENES[0].subtitle,
-  imageUrl: SAMPLE_SCENES[0].imageUrl,
+const SAMPLE_SCENE: SceneAsset = {
+  id: 'sample-hovli',
+  title: 'Quyoshli o‘zbek hovlisi',
+  subtitle: 'Namuna surat · 3D Chuqurlik',
+  imageUrl: '/samples/hovli.jpg',
   depthUrl: null,
   depthSource: 'local-auto',
   aspectRatio: 16 / 9,
@@ -52,32 +43,37 @@ const INITIAL_SCENE: SceneAsset = {
 }
 
 const DEFAULT_COMFORT_SETTINGS: ComfortSettings = {
-  depthStrength: 0.78,
-  moveSpeed: 0.75,
-  lookSensitivity: 0.85,
+  depthStrength: 1.05,
+  moveSpeed: 0.85,
+  lookSensitivity: 0.9,
   fov: 54,
   subtleAtmosphere: true,
+  cameraViewStyle: 'third-person',
+  showControls: true,
 }
 
 export function App() {
-  const [scene, setScene] = useState<SceneAsset>(INITIAL_SCENE)
-  const [mode, setMode] = useState<ViewMode>(INITIAL_SCENE.recommendedMode)
+  // 1) welcome -> 2) upload (1..4 ta rasm) -> 3) tour (faqat shu yerda boshqaruv tugmalari chiqadi!)
+  const [stage, setStage] = useState<TourStage>('welcome')
+  const [scenes, setScenes] = useState<SceneAsset[]>([])
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [mode, setMode] = useState<ViewMode>('depth-parallax')
   const [settings, setSettings] = useState<ComfortSettings>(DEFAULT_COMFORT_SETTINGS)
   const [isAudioOn, setIsAudioOn] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [isUploading, setIsUploading] = useState(false)
-  const [isSceneLoading, setIsSceneLoading] = useState(true)
+  const [isSceneLoading, setIsSceneLoading] = useState(false)
+  const [isTransitioning, setIsTransitioning] = useState(false)
   const [isDraggingFile, setIsDraggingFile] = useState(false)
-  const [showMobileHint, setShowMobileHint] = useState(true)
   const [notice, setNotice] = useState<SecurityNotice | null>(null)
   const [resetSignal, setResetSignal] = useState(0)
 
-  const photoInputRef = useRef<HTMLInputElement | null>(null)
   const depthInputRef = useRef<HTMLInputElement | null>(null)
   const dragCounterRef = useRef(0)
   const noticeTimerRef = useRef<number | null>(null)
-  const latestSceneRef = useRef<SceneAsset>(INITIAL_SCENE)
+  const transitionRef = useRef(0)
+  const latestScenesRef = useRef<SceneAsset[]>([])
   const moveInputRef = useRef<MoveInputState>({
     forward: false,
     backward: false,
@@ -86,55 +82,43 @@ export function App() {
   })
 
   useEffect(() => {
-    latestSceneRef.current = scene
-  }, [scene])
+    latestScenesRef.current = scenes
+  }, [scenes])
+
+  const activeScene = scenes[activeIndex] ?? null
+  const nextScene =
+    scenes.length > 1 ? scenes[(activeIndex + 1) % scenes.length] ?? null : null
 
   const showNotice = useCallback((tone: SecurityNotice['tone'], message: string) => {
-    if (noticeTimerRef.current !== null) {
-      window.clearTimeout(noticeTimerRef.current)
-    }
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
     setNotice({ id: Date.now(), tone, message })
-    noticeTimerRef.current = window.setTimeout(() => {
-      setNotice(null)
-    }, tone === 'error' ? 7000 : 4800)
+    noticeTimerRef.current = window.setTimeout(
+      () => setNotice(null),
+      tone === 'error' ? 7000 : 4200,
+    )
   }, [])
 
-  // Unmount bo'lganda object URL va audio resurslarini tozalash
+  // Xotira va audio tozalash
   useEffect(() => {
     return () => {
-      const current = latestSceneRef.current
-      safeRevokeObjectUrl(current.imageUrl, current.isObjectUrl)
-      safeRevokeObjectUrl(current.depthUrl, current.isDepthObjectUrl)
+      latestScenesRef.current.forEach((s) => {
+        safeRevokeObjectUrl(s.imageUrl, s.isObjectUrl)
+        safeRevokeObjectUrl(s.depthUrl, s.isDepthObjectUrl)
+      })
       ambientAudio.dispose()
-      if (noticeTimerRef.current !== null) {
-        window.clearTimeout(noticeTimerRef.current)
-      }
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
     }
   }, [])
 
-  // Fullscreen holatini kuzatish
   useEffect(() => {
-    const handleFullscreenChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement))
-    }
-    document.addEventListener('fullscreenchange', handleFullscreenChange)
-    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange)
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement))
+    document.addEventListener('fullscreenchange', onFsChange)
+    return () => document.removeEventListener('fullscreenchange', onFsChange)
   }, [])
 
-  const applyNewScene = useCallback((next: SceneAsset) => {
-    setScene((prev) => {
-      if (prev.imageUrl !== next.imageUrl) {
-        safeRevokeObjectUrl(prev.imageUrl, prev.isObjectUrl)
-      }
-      if (prev.depthUrl !== next.depthUrl) {
-        safeRevokeObjectUrl(prev.depthUrl, prev.isDepthObjectUrl)
-      }
-      return next
-    })
-  }, [])
-
-  const handlePhotoFile = useCallback(
-    async (file: File) => {
+  // Suratni xavfsiz tekshirib ro'yxatga qo'shish (maksimal 4 ta)
+  const handleAddFile = useCallback(
+    async (file: File, targetIndex?: number) => {
       setIsUploading(true)
       const result = await validateAndSanitizeImage(file)
       if (!result.ok) {
@@ -146,7 +130,6 @@ export function App() {
       const payload = result.data
       const recommended = detectRecommendedViewMode(payload.width, payload.height)
 
-      // Ixtiyoriy: agar .env da VITE_DEPTH_API_ENDPOINT sozlangan bo'lsa, chuqurlik xaritasini so'raydi
       let depthUrl: string | null = null
       let depthSource: SceneAsset['depthSource'] = 'local-auto'
       let isDepthObjectUrl = false
@@ -160,12 +143,12 @@ export function App() {
         }
       }
 
-      const nextScene: SceneAsset = {
-        id: `upload-${Date.now()}`,
+      const newAsset: SceneAsset = {
+        id: `scene-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         title: payload.displayName,
         subtitle:
           recommended === 'panorama-360'
-            ? '360° Panorama surat'
+            ? '360° Panorama'
             : `${payload.width}×${payload.height} · 3D Chuqurlik`,
         imageUrl: payload.objectUrl,
         depthUrl,
@@ -178,94 +161,160 @@ export function App() {
         isDepthObjectUrl,
       }
 
-      setIsSceneLoading(true)
-      applyNewScene(nextScene)
-      setMode(recommended)
-      setResetSignal((n) => n + 1)
-      setIsUploading(false)
+      setScenes((prev) => {
+        if (typeof targetIndex === 'number' && targetIndex < prev.length) {
+          const old = prev[targetIndex]
+          safeRevokeObjectUrl(old.imageUrl, old.isObjectUrl)
+          safeRevokeObjectUrl(old.depthUrl, old.isDepthObjectUrl)
+          const copy = prev.slice()
+          copy[targetIndex] = newAsset
+          return copy
+        }
+        if (prev.length >= MAX_TOUR_SCENES) {
+          safeRevokeObjectUrl(newAsset.imageUrl, true)
+          safeRevokeObjectUrl(newAsset.depthUrl, isDepthObjectUrl)
+          showNotice('warning', `Maksimal ${MAX_TOUR_SCENES} ta surat qo‘shish mumkin.`)
+          return prev
+        }
+        return [...prev, newAsset]
+      })
 
+      setIsUploading(false)
       showNotice(
         'info',
         payload.exifStripped
-          ? 'Surat xavfsiz tekshirildi (EXIF tozalandi) va 3D muhitga tayyorlandi.'
-          : 'Surat xavfsiz yuklandi va 3D muhitga tayyorlandi.',
+          ? 'Surat xavfsiz tekshirildi (EXIF tozalandi) va marshrutga qo‘shildi.'
+          : 'Surat marshrutga qo‘shildi.',
       )
     },
-    [applyNewScene, showNotice],
+    [showNotice],
+  )
+
+  const handleRenameScene = useCallback((id: string, title: string) => {
+    const clean = title.slice(0, 48)
+    setScenes((prev) => prev.map((item) => (item.id === id ? { ...item, title: clean } : item)))
+  }, [])
+
+  const handleRemoveScene = useCallback((id: string) => {
+    setScenes((prev) => {
+      const target = prev.find((item) => item.id === id)
+      if (target) {
+        safeRevokeObjectUrl(target.imageUrl, target.isObjectUrl)
+        safeRevokeObjectUrl(target.depthUrl, target.isDepthObjectUrl)
+      }
+      const next = prev.filter((item) => item.id !== id)
+      setActiveIndex((idx) => (next.length === 0 ? 0 : Math.min(idx, next.length - 1)))
+      return next
+    })
+  }, [])
+
+  const handleStartTour = useCallback(() => {
+    if (scenes.length === 0) return
+    const first = scenes[0]
+    setActiveIndex(0)
+    setMode(first.recommendedMode)
+    setIsSceneLoading(true)
+    setIsSettingsOpen(false)
+    setResetSignal((n) => n + 1)
+    setStage('tour')
+  }, [scenes])
+
+  const handleTrySample = useCallback(() => {
+    setScenes([SAMPLE_SCENE])
+    setActiveIndex(0)
+    setMode(SAMPLE_SCENE.recommendedMode)
+    setIsSceneLoading(true)
+    setIsSettingsOpen(false)
+    setResetSignal((n) => n + 1)
+    setStage('tour')
+  }, [])
+
+  // Portal yoki tugma orqali boshqa joyga silliq kino o'tish
+  const transitionToScene = useCallback(
+    (targetIdx: number) => {
+      if (scenes.length === 0 || targetIdx === activeIndex || isTransitioning) return
+      const normalized = ((targetIdx % scenes.length) + scenes.length) % scenes.length
+      setIsTransitioning(true)
+
+      const start = performance.now()
+      const durationOut = 380
+
+      const animateOut = (now: number) => {
+        const p = Math.min(1, (now - start) / durationOut)
+        transitionRef.current = p * p
+        if (p < 1) {
+          requestAnimationFrame(animateOut)
+        } else {
+          const next = scenes[normalized]
+          setActiveIndex(normalized)
+          setMode(next.recommendedMode)
+          setResetSignal((n) => n + 1)
+
+          const inStart = performance.now()
+          const durationIn = 460
+          const animateIn = (inNow: number) => {
+            const ip = Math.min(1, (inNow - inStart) / durationIn)
+            transitionRef.current = (1 - ip) * (1 - ip)
+            if (ip < 1) {
+              requestAnimationFrame(animateIn)
+            } else {
+              transitionRef.current = 0
+              setIsTransitioning(false)
+            }
+          }
+          requestAnimationFrame(animateIn)
+        }
+      }
+      requestAnimationFrame(animateOut)
+    },
+    [scenes, activeIndex, isTransitioning],
   )
 
   const handleCustomDepthFile = useCallback(
     async (file: File) => {
+      if (!activeScene) return
       const result = await validateAndSanitizeImage(file)
       if (!result.ok) {
         showNotice('error', result.error)
         return
       }
-      setScene((prev) => {
-        safeRevokeObjectUrl(prev.depthUrl, prev.isDepthObjectUrl)
-        return {
-          ...prev,
-          depthUrl: result.data.objectUrl,
-          depthSource: 'user-custom',
-          isDepthObjectUrl: true,
-        }
-      })
-      showNotice('info', 'Maxsus chuqurlik xaritasi (Depth Map) qo‘llandi.')
+      setScenes((prev) =>
+        prev.map((item, idx) => {
+          if (idx !== activeIndex) return item
+          safeRevokeObjectUrl(item.depthUrl, item.isDepthObjectUrl)
+          return {
+            ...item,
+            depthUrl: result.data.objectUrl,
+            depthSource: 'user-custom',
+            isDepthObjectUrl: true,
+          }
+        }),
+      )
+      showNotice('info', 'Maxsus chuqurlik xaritasi qo‘llandi.')
     },
-    [showNotice],
+    [activeScene, activeIndex, showNotice],
   )
 
   const handleClearCustomDepth = useCallback(() => {
-    setScene((prev) => {
-      safeRevokeObjectUrl(prev.depthUrl, prev.isDepthObjectUrl)
-      return {
-        ...prev,
-        depthUrl: null,
-        depthSource: 'local-auto',
-        isDepthObjectUrl: false,
-      }
-    })
+    setScenes((prev) =>
+      prev.map((item, idx) => {
+        if (idx !== activeIndex) return item
+        safeRevokeObjectUrl(item.depthUrl, item.isDepthObjectUrl)
+        return {
+          ...item,
+          depthUrl: null,
+          depthSource: 'local-auto',
+          isDepthObjectUrl: false,
+        }
+      }),
+    )
     showNotice('info', 'Avtomatik chuqurlik xaritasi qayta yoqildi.')
-  }, [showNotice])
-
-  const handleSelectSample = useCallback(
-    (sample: SampleSceneDefinition) => {
-      setIsSceneLoading(true)
-      applyNewScene({
-        id: sample.id,
-        title: sample.title,
-        subtitle: sample.subtitle,
-        imageUrl: sample.imageUrl,
-        depthUrl: null,
-        depthSource: 'local-auto',
-        aspectRatio: 16 / 9,
-        width: 1920,
-        height: 1080,
-        recommendedMode: sample.recommendedMode,
-        isObjectUrl: false,
-        isDepthObjectUrl: false,
-      })
-      setMode(sample.recommendedMode)
-      setResetSignal((n) => n + 1)
-      setIsSettingsOpen(false)
-    },
-    [applyNewScene],
-  )
-
-  const onPhotoInputChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (file) {
-      void handlePhotoFile(file)
-    }
-  }
+  }, [activeIndex, showNotice])
 
   const onDepthInputChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (file) {
-      void handleCustomDepthFile(file)
-    }
+    if (file) void handleCustomDepthFile(file)
   }
 
   const handleToggleAudio = useCallback(async () => {
@@ -287,18 +336,15 @@ export function App() {
 
   const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault()
+    if (stage === 'welcome') return
     dragCounterRef.current += 1
-    if (event.dataTransfer.types.includes('Files')) {
-      setIsDraggingFile(true)
-    }
+    if (event.dataTransfer.types.includes('Files')) setIsDraggingFile(true)
   }
 
   const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault()
     dragCounterRef.current = Math.max(0, dragCounterRef.current - 1)
-    if (dragCounterRef.current === 0) {
-      setIsDraggingFile(false)
-    }
+    if (dragCounterRef.current === 0) setIsDraggingFile(false)
   }
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
@@ -309,16 +355,12 @@ export function App() {
     event.preventDefault()
     dragCounterRef.current = 0
     setIsDraggingFile(false)
+    if (stage === 'welcome') return
     const file = event.dataTransfer.files?.[0]
-    if (file) {
-      void handlePhotoFile(file)
-    }
+    if (file) void handleAddFile(file)
   }
 
-  const handleSceneReady = useCallback(() => {
-    setIsSceneLoading(false)
-  }, [])
-
+  const handleSceneReady = useCallback(() => setIsSceneLoading(false), [])
   const handleSceneError = useCallback(
     (message: string) => {
       setIsSceneLoading(false)
@@ -330,21 +372,12 @@ export function App() {
   return (
     <ErrorBoundary>
       <div
-        className="relative h-full w-full overflow-hidden bg-[#0b0d10]"
+        className="relative h-full w-full overflow-hidden bg-[#07090d]"
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
         onDragOver={handleDragOver}
         onDrop={handleDrop}
       >
-        {/* Yashirin xavfsiz fayl inputlari */}
-        <input
-          ref={photoInputRef}
-          type="file"
-          accept="image/jpeg,image/png,image/webp"
-          className="hidden"
-          onChange={onPhotoInputChange}
-          aria-hidden="true"
-        />
         <input
           ref={depthInputRef}
           type="file"
@@ -354,65 +387,101 @@ export function App() {
           aria-hidden="true"
         />
 
-        {/* Fotorealistik 3D sahna */}
-        <TourCanvas
-          scene={scene}
-          mode={mode}
-          settings={settings}
-          moveInputRef={moveInputRef}
-          resetSignal={resetSignal}
-          onSceneReady={handleSceneReady}
-          onSceneError={handleSceneError}
-        />
-
-        {/* Sokin yuklanish indikatori */}
-        {isSceneLoading && (
-          <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center bg-[#0b0d10]/60 backdrop-blur-sm transition-opacity">
-            <div className="glass-panel flex items-center gap-3 rounded-2xl px-6 py-4 text-base text-stone-100">
-              <span className="h-3 w-3 animate-pulse rounded-full bg-amber-300" />
-              Fotorealistik 3D muhit tayyorlanmoqda...
-            </div>
-          </div>
+        {/* 1-bosqich: Xush kelibsiz va sayt nima haqida */}
+        {stage === 'welcome' && (
+          <WelcomeScreen
+            onGoToUpload={() => setStage('upload')}
+            onTrySample={handleTrySample}
+          />
         )}
 
-        {/* Yuqori minimal panel */}
-        <TopBar
-          sceneTitle={scene.title}
-          sceneSubtitle={scene.subtitle}
-          isAudioOn={isAudioOn}
-          isFullscreen={isFullscreen}
-          isSettingsOpen={isSettingsOpen}
-          isUploading={isUploading}
-          onUploadClick={() => photoInputRef.current?.click()}
-          onToggleAudio={() => void handleToggleAudio()}
-          onToggleFullscreen={() => void handleToggleFullscreen()}
-          onToggleSettings={() => setIsSettingsOpen((open) => !open)}
-          onResetView={() => setResetSignal((n) => n + 1)}
-        />
+        {/* 2-bosqich: 1–4 tagacha surat yuklash studiyasi */}
+        {stage === 'upload' && (
+          <UploadStudio
+            scenes={scenes}
+            isUploading={isUploading}
+            onBack={() => setStage('welcome')}
+            onAddFile={(file, slotIdx) => void handleAddFile(file, slotIdx)}
+            onRenameScene={handleRenameScene}
+            onRemoveScene={handleRemoveScene}
+            onStartTour={handleStartTour}
+            onTrySample={handleTrySample}
+          />
+        )}
 
-        {/* Sozlamalar paneli */}
-        <SettingsDrawer
-          isOpen={isSettingsOpen}
-          mode={mode}
-          settings={settings}
-          depthSource={scene.depthSource}
-          samples={SAMPLE_SCENES}
-          activeSceneId={scene.id}
-          onClose={() => setIsSettingsOpen(false)}
-          onChangeMode={setMode}
-          onChangeSettings={setSettings}
-          onSelectSample={handleSelectSample}
-          onUploadDepthClick={() => depthInputRef.current?.click()}
-          onClearCustomDepth={handleClearCustomDepth}
-        />
+        {/* 3-bosqich: Fotorealistik 3D Sayohat + Sayohatchi + Portallar */}
+        {stage === 'tour' && activeScene && (
+          <>
+            <TourCanvas
+              scene={activeScene}
+              nextScene={nextScene}
+              mode={mode}
+              settings={settings}
+              moveInputRef={moveInputRef}
+              resetSignal={resetSignal}
+              isTransitioning={isTransitioning}
+              transitionRef={transitionRef}
+              onEnterPortal={() => transitionToScene(activeIndex + 1)}
+              onSceneReady={handleSceneReady}
+              onSceneError={handleSceneError}
+            />
 
-        {/* Telefon va kompyuter uchun sodda yurish tugmalari */}
-        <TouchControls mode={mode} moveInputRef={moveInputRef} />
+            {isSceneLoading && (
+              <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center bg-[#07090d]/70 backdrop-blur-sm">
+                <div className="glass-panel flex items-center gap-3 rounded-full px-6 py-3.5 text-sm text-stone-100">
+                  <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-amber-300" />
+                  3D muhit tayyorlanmoqda...
+                </div>
+              </div>
+            )}
 
-        {/* Mobil foydalanuvchilar uchun sokin maslahat */}
-        <WelcomeHint visible={showMobileHint} onDismiss={() => setShowMobileHint(false)} />
+            <TourHud
+              scenes={scenes}
+              activeIndex={activeIndex}
+              mode={mode}
+              viewStyle={settings.cameraViewStyle}
+              showControls={settings.showControls}
+              isAudioOn={isAudioOn}
+              isFullscreen={isFullscreen}
+              isSettingsOpen={isSettingsOpen}
+              moveInputRef={moveInputRef}
+              onOpenStudio={() => {
+                setIsSettingsOpen(false)
+                setStage('upload')
+              }}
+              onSelectScene={transitionToScene}
+              onNextScene={() => transitionToScene(activeIndex + 1)}
+              onPrevScene={() => transitionToScene(activeIndex - 1)}
+              onToggleViewStyle={() =>
+                setSettings((prev) => ({
+                  ...prev,
+                  cameraViewStyle:
+                    prev.cameraViewStyle === 'third-person' ? 'first-person' : 'third-person',
+                }))
+              }
+              onToggleControls={() =>
+                setSettings((prev) => ({ ...prev, showControls: !prev.showControls }))
+              }
+              onToggleAudio={() => void handleToggleAudio()}
+              onToggleFullscreen={() => void handleToggleFullscreen()}
+              onToggleSettings={() => setIsSettingsOpen((open) => !open)}
+              onResetView={() => setResetSignal((n) => n + 1)}
+            />
 
-        {/* Drag-and-drop va xavfsizlik xabarlari */}
+            <SettingsDrawer
+              isOpen={isSettingsOpen}
+              mode={mode}
+              settings={settings}
+              depthSource={activeScene.depthSource}
+              onClose={() => setIsSettingsOpen(false)}
+              onChangeMode={setMode}
+              onChangeSettings={setSettings}
+              onUploadDepthClick={() => depthInputRef.current?.click()}
+              onClearCustomDepth={handleClearCustomDepth}
+            />
+          </>
+        )}
+
         <UploadOverlay
           isDraggingFile={isDraggingFile}
           notice={notice}

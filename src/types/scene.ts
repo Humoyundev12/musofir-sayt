@@ -1,6 +1,12 @@
 export type ViewMode = 'depth-parallax' | 'panorama-360'
 
+export type TourStage = 'welcome' | 'upload' | 'tour'
+
+export type CameraViewStyle = 'third-person' | 'first-person'
+
 export type DepthSource = 'local-auto' | 'user-custom' | 'remote-api'
+
+export const MAX_TOUR_SCENES = 4
 
 export interface SceneAsset {
   readonly id: string
@@ -31,6 +37,8 @@ export interface ComfortSettings {
   lookSensitivity: number
   fov: number
   subtleAtmosphere: boolean
+  cameraViewStyle: CameraViewStyle
+  showControls: boolean
 }
 
 export interface MoveInputState {
@@ -38,6 +46,14 @@ export interface MoveInputState {
   backward: boolean
   left: boolean
   right: boolean
+}
+
+export interface TravelerTelemetry {
+  x: number
+  z: number
+  facingYaw: number
+  speed: number
+  isMoving: boolean
 }
 
 export interface SecurityNotice {
