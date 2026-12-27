@@ -24,6 +24,8 @@ interface CameraControllerProps {
   onEnterPortal: () => void
   isTransitioning: boolean
   hasRealGlbModel: boolean
+  /** true bo'lsa, kamera boshqaruvi FollowCamera komponentiga topshiriladi */
+  followCameraActive?: boolean
 }
 
 const KEY_CODE_MAP: Record<string, keyof MoveInputState> = {
@@ -60,6 +62,7 @@ export function CameraController({
   onEnterPortal,
   isTransitioning,
   hasRealGlbModel,
+  followCameraActive = false,
 }: CameraControllerProps) {
   const { camera, gl } = useThree()
 
@@ -111,6 +114,8 @@ export function CameraController({
   }, [settings.fov, mode])
 
   useEffect(() => {
+    // FollowCamera faol bo'lganda sichqoncha/barmoq/g'ildirakni FollowCamera boshqaradi
+    if (followCameraActive) return
     const dom = gl.domElement
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -211,7 +216,7 @@ export function CameraController({
       window.removeEventListener('pointercancel', onPointerUp)
       dom.removeEventListener('wheel', onWheel)
     }
-  }, [gl.domElement, mode, settings.lookSensitivity, walkBounds, travelerRef])
+  }, [gl.domElement, mode, settings.lookSensitivity, walkBounds, travelerRef, followCameraActive])
 
   useFrame((state, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05)
@@ -284,6 +289,11 @@ export function CameraController({
           portalCooldown.current = 2.0
           onEnterPortal()
         }
+      }
+
+      // Agar GTA FollowCamera faol bo'lsa, kamera joyi va burilishini FollowCamera boshqaradi
+      if (followCameraActive) {
+        return
       }
 
       currentYaw.current = THREE.MathUtils.lerp(currentYaw.current, targetYaw.current, damp)

@@ -175,7 +175,7 @@ export function DepthParallaxScene({
   if (!colorTexture || !depthTexture) return null
 
   return (
-    <mesh position={[0, 0, -0.35]} frustumCulled={false}>
+    <mesh position={[0, 0, -0.35]} frustumCulled={false} userData={{ cameraCollider: true }}>
       <planeGeometry args={[planeSize.width, planeSize.height, isMobile ? 72 : 112, isMobile ? 48 : 72]} />
       <shaderMaterial
         ref={materialRef}

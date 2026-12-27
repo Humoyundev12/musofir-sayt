@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { AtmosphereMotes } from './AtmosphereMotes'
 import { CameraController } from './CameraController'
 import { DepthParallaxScene } from './DepthParallaxScene'
+import { FollowCamera } from './FollowCamera'
 import { GroundWalkMarker } from './GroundWalkMarker'
 import { PanoramaScene } from './PanoramaScene'
 import { ScenePortal } from './ScenePortal'
@@ -94,6 +95,10 @@ export function TourCanvas({
   )
 
   const portalPos: [number, number, number] = [scene.portalXZ[0], 0, scene.portalXZ[1]]
+  const isFollowCameraActive =
+    mode === 'depth-parallax' &&
+    settings.cameraViewStyle === 'third-person-glb' &&
+    hasLoadedModel
 
   return (
     <div className="relative h-full w-full touch-none bg-[#07090d]">
@@ -134,6 +139,22 @@ export function TourCanvas({
           onEnterPortal={onEnterPortal}
           isTransitioning={isTransitioning}
           hasRealGlbModel={hasLoadedModel}
+          followCameraActive={isFollowCameraActive}
+        />
+
+        {/* GTA uslubidagi 360° silliq ergashuvchi uchinchi shaxs kamerasi (Raycaster bilan) */}
+        <FollowCamera
+          targetRef={travelerRef}
+          groundY={GROUND_Y}
+          enabled={isFollowCameraActive}
+          offset={[0, 1.35, 3.8]}
+          lookAheadDistance={1.45}
+          returnDelaySeconds={2.5}
+          sensitivity={settings.lookSensitivity}
+          minDistance={1.4}
+          maxDistance={6.5}
+          resetSignal={resetSignal}
+          parallaxOffsetRef={parallaxOffsetRef}
         />
 
         {mode === 'panorama-360' ? (
