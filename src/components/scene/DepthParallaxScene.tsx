@@ -123,15 +123,18 @@ export function DepthParallaxScene({
     return { width, height }
   }, [size.width, size.height, aspect, settings.fov])
 
+  const hasTrueDepthMap = scene.depthSource === 'user-custom' || scene.depthSource === 'remote-api'
+
   const uniforms = useMemo(
     () => ({
       uColorMap: { value: null as THREE.Texture | null },
       uDepthMap: { value: null as THREE.Texture | null },
       uParallaxOffset: { value: new THREE.Vector2(0, 0) },
-      uDepthScale: { value: 1.05 },
-      uMeshDisplacement: { value: 0.62 },
-      uCurvature: { value: 0.34 },
-      uZoom: { value: 1.04 },
+      uDepthScale: { value: 0.9 },
+      uMeshDisplacement: { value: 0.16 },
+      uCurvature: { value: 0.28 },
+      uUseHighRelief: { value: 0.0 },
+      uZoom: { value: 1.03 },
       uTime: { value: 0 },
       uAtmosphere: { value: 1.0 },
       uTransition: { value: 0 },
@@ -155,6 +158,8 @@ export function DepthParallaxScene({
       settings.depthStrength,
       0.08,
     )
+    mat.uniforms.uUseHighRelief.value = hasTrueDepthMap ? 1.0 : 0.0
+    mat.uniforms.uMeshDisplacement.value = hasTrueDepthMap ? 0.42 : 0.14
     mat.uniforms.uZoom.value = zoomFactorRef.current
     mat.uniforms.uTime.value = state.clock.elapsedTime
     mat.uniforms.uAtmosphere.value = THREE.MathUtils.lerp(

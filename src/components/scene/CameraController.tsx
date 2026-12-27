@@ -282,17 +282,17 @@ export function CameraController({
       camera.rotation.x = currentPitch.current * 0.48
       camera.rotation.z = 0
 
-      // Kuchli, silliq va jonli 3D parallax offset
-      const px = tel.x * 0.78 - currentYaw.current * 1.4 + breatheX * 2.0
-      const py = currentPitch.current * 1.1 + breatheY * 2.0
+      // Silliq, suratni qiyshaytirmaydigan parallax offset
+      const px = tel.x * 0.55 - currentYaw.current * 1.15 + breatheX * 1.5
+      const py = currentPitch.current * 0.85 + breatheY * 1.5
       parallaxOffsetRef.current.x = THREE.MathUtils.lerp(parallaxOffsetRef.current.x, px, damp)
       parallaxOffsetRef.current.y = THREE.MathUtils.lerp(parallaxOffsetRef.current.y, py, damp)
 
-      // Oldinga yurgan sari surat ichiga tabiiy kirib borish
+      // Oldinga yurgan sari tabiiy, tiniqligini buzmaydigan yaqinlashish
       const depthProgress = THREE.MathUtils.clamp((2.85 - tel.z) / 2.05, 0, 1)
       zoomFactorRef.current = THREE.MathUtils.lerp(
         zoomFactorRef.current,
-        1.035 + depthProgress * 0.24,
+        1.03 + depthProgress * 0.14,
         damp,
       )
     }

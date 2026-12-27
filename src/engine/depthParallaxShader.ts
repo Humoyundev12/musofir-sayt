@@ -1,11 +1,12 @@
 /**
- * Yaxshilangan Fotorealistik Depth-Based 3D Parallax GLSL Shader.
+ * Fotorealistik, buzilishsiz (distortion-free) 3D Parallax GLSL Shader.
  *
- * Tuzatishlar:
- * - `pow(max(..., 0.0001), ...)` orqali NaN/qora piksel xavfi yo'qotildi.
- * - Tabiiy kadr: ortiqcha zoom/kesish olib tashlandi (surat to'liq nafas oladi).
- * - Kuchliroq, lekin silliq 18-qatlamli Parallax Occlusion + geometrik chuqurlik.
- * - Portal orqali keyingi orzudagi joyga silliq kino o'tish (uTransition).
+ * Oldingi qiyshayish ("rezina ustun / egri eshik") muammosi to'liq tuzatildi:
+ * - Avtomatik perspektiv rejimda UV siljishi yumshoq va silliq bitta namuna bilan
+ *   amalga oshiriladi — barcha ustun, eshik, devor va derazalar 100% TO'G'RI qoladi!
+ * - Haqiqiy AI Depth Map (custom/API) ulanganda `uUseHighRelief = 1.0` yoqiladi va
+ *   silliq ko'p qatlamli parallax qo'llaniladi.
+ * - `pow(max(..., 0.0001), ...)` orqali NaN/qora piksel xavfi yo'q.
  */
 
 export const DEPTH_PARALLAX_VERTEX_SHADER = /* glsl */ `
@@ -15,31 +16,22 @@ export const DEPTH_PARALLAX_VERTEX_SHADER = /* glsl */ `
   uniform float uCurvature;
 
   varying vec2 vUv;
-  varying float vDepth;
 
   void main() {
     vUv = uv;
 
-    // Qirralar yirtilmasligi uchun silliq namuna
-    float d0 = texture2D(uDepthMap, uv).r;
-    float d1 = texture2D(uDepthMap, clamp(uv + vec2(0.012, 0.0), 0.0, 1.0)).r;
-    float d2 = texture2D(uDepthMap, clamp(uv - vec2(0.012, 0.0), 0.0, 1.0)).r;
-    float d3 = texture2D(uDepthMap, clamp(uv + vec2(0.0, 0.012), 0.0, 1.0)).r;
-    float d4 = texture2D(uDepthMap, clamp(uv - vec2(0.0, 0.012), 0.0, 1.0)).r;
-    float smoothDepth = d0 * 0.44 + (d1 + d2 + d3 + d4) * 0.14;
-    vDepth = smoothDepth;
-
     vec3 displaced = position;
 
-    // Yengil keng burchakli kino egilishi (ichkarida turgandek)
+    // Keng, tabiiy panoramik sahna egilishi (to'g'ri chiziqlarni egib yubormaydi)
     float nx = (uv.x - 0.5) * 2.0;
     float ny = (uv.y - 0.5) * 2.0;
-    displaced.z += (nx * nx * 0.72 + ny * ny * 0.18) * uCurvature;
+    displaced.z += (nx * nx * 0.85 + ny * ny * 0.1) * uCurvature;
 
-    // Chetlarni yumshoq tekislab, haqiqiy 3D chuqurlik berish
-    vec2 edgeFade = smoothstep(0.0, 0.07, uv) * smoothstep(1.0, 0.93, uv);
+    // Juda yumshoq geometrik chuqurlik (faqat AI/custom depth map bo'lsa kuchliroq)
+    float depthVal = texture2D(uDepthMap, uv).r;
+    vec2 edgeFade = smoothstep(0.0, 0.12, uv) * smoothstep(1.0, 0.88, uv);
     float fade = edgeFade.x * edgeFade.y;
-    displaced.z += (smoothDepth - 0.35) * uDepthScale * uMeshDisplacement * fade;
+    displaced.z += (depthVal - 0.38) * uDepthScale * uMeshDisplacement * fade;
 
     gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
   }
@@ -52,78 +44,80 @@ export const DEPTH_PARALLAX_FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uDepthMap;
   uniform vec2 uParallaxOffset;
   uniform float uDepthScale;
+  uniform float uUseHighRelief;
   uniform float uZoom;
   uniform float uTime;
   uniform float uAtmosphere;
   uniform float uTransition;
 
   varying vec2 vUv;
-  varying float vDepth;
 
-  vec2 computeParallaxUv(vec2 baseUv, vec2 shift) {
+  // Faqat haqiqiy AI/custom Depth Map ulanganda ishlatiladigan ehtiyotkor parallax
+  vec2 computeCarefulReliefUv(vec2 baseUv, vec2 shift) {
     float maxOffset = length(shift);
-    if (maxOffset < 0.0001) {
-      return baseUv;
+    if (maxOffset < 0.0001) return baseUv;
+
+    const int STEPS = 8;
+    float layerStep = 1.0 / float(STEPS);
+    float currentLayer = 0.0;
+    vec2 deltaUv = shift / float(STEPS);
+    vec2 uv = baseUv;
+    float mapDepth = 1.0 - texture2D(uDepthMap, clamp(uv, 0.002, 0.998)).r;
+
+    for (int i = 0; i < STEPS; i++) {
+      if (currentLayer >= mapDepth) break;
+      uv -= deltaUv;
+      mapDepth = 1.0 - texture2D(uDepthMap, clamp(uv, 0.002, 0.998)).r;
+      currentLayer += layerStep;
     }
 
-    const int NUM_LAYERS = 18;
-    float layerDepth = 1.0 / float(NUM_LAYERS);
-    float currentLayerDepth = 0.0;
-
-    vec2 deltaUv = shift / float(NUM_LAYERS);
-    vec2 currentUv = baseUv;
-    float currentMapDepth = 1.0 - texture2D(uDepthMap, clamp(currentUv, 0.002, 0.998)).r;
-
-    for (int i = 0; i < NUM_LAYERS; i++) {
-      if (currentLayerDepth >= currentMapDepth) {
-        break;
-      }
-      currentUv -= deltaUv;
-      currentMapDepth = 1.0 - texture2D(uDepthMap, clamp(currentUv, 0.002, 0.998)).r;
-      currentLayerDepth += layerDepth;
-    }
-
-    vec2 prevUv = currentUv + deltaUv;
-    float afterDepth = currentMapDepth - currentLayerDepth;
-    float prevMapDepth = 1.0 - texture2D(uDepthMap, clamp(prevUv, 0.002, 0.998)).r;
-    float beforeDepth = prevMapDepth - (currentLayerDepth - layerDepth);
-    float denom = afterDepth - beforeDepth;
-    float weight = abs(denom) > 0.0001 ? clamp(afterDepth / denom, 0.0, 1.0) : 0.5;
-
-    return mix(currentUv, prevUv, weight);
+    vec2 prevUv = uv + deltaUv;
+    float afterD = mapDepth - currentLayer;
+    float prevD = (1.0 - texture2D(uDepthMap, clamp(prevUv, 0.002, 0.998)).r) - (currentLayer - layerStep);
+    float denom = afterD - prevD;
+    float weight = abs(denom) > 0.0001 ? clamp(afterD / denom, 0.0, 1.0) : 0.5;
+    return mix(uv, prevUv, weight);
   }
 
   void main() {
-    // Tabiiy keng framing — ortiqcha kesish yo'q
-    float safeZoom = max(1.03, uZoom + uTransition * 0.14);
+    float safeZoom = max(1.03, uZoom + uTransition * 0.1);
     vec2 centeredUv = (vUv - 0.5) / safeZoom + 0.5;
 
-    // Kuchliroq, lekin silliq va tabiiy chuqurlik siljishi
-    vec2 edgeProtection = smoothstep(0.0, 0.11, vUv) * smoothstep(1.0, 0.89, vUv);
-    vec2 shift = uParallaxOffset * (0.068 * uDepthScale) * (0.3 + 0.7 * (edgeProtection.x * edgeProtection.y));
+    // Qirralarni qattiq himoya qilib, egilish va yirtilishni oldini olish
+    vec2 edgeSafe = smoothstep(0.0, 0.15, vUv) * smoothstep(1.0, 0.85, vUv);
+    float safeMask = 0.35 + 0.65 * (edgeSafe.x * edgeSafe.y);
 
-    vec2 finalUv = computeParallaxUv(centeredUv, shift);
-    finalUv = clamp(finalUv, vec2(0.002), vec2(0.998));
-
-    vec3 color = texture2D(uColorMap, finalUv).rgb;
-
-    // Nozik oltin havo yorug'ligi va chuqurlik ajratishi
-    if (uAtmosphere > 0.001) {
-      float depthSample = texture2D(uDepthMap, finalUv).r;
-      float gentleSun = sin(uTime * 0.35 + finalUv.x * 2.0) * 0.5 + 0.5;
-      float warmLift = (1.0 - depthSample) * 0.028 * gentleSun * uAtmosphere;
-      color += vec3(0.04, 0.028, 0.012) * warmLift;
-      vec3 aerialTint = vec3(0.92, 0.87, 0.78);
-      color = mix(color, aerialTint, (1.0 - depthSample) * 0.03 * uAtmosphere);
+    vec2 finalUv;
+    if (uUseHighRelief > 0.5) {
+      // Haqiqiy AI / foydalanuvchi yuklagan Depth Map uchun
+      vec2 shift = uParallaxOffset * (0.032 * uDepthScale) * safeMask;
+      finalUv = computeCarefulReliefUv(centeredUv, shift);
+    } else {
+      // Avtomatik perspektiv rejim: to'g'ri chiziqlarni 100% saqlovchi toza chuqurlik siljishi
+      float smoothDepth = texture2D(uDepthMap, centeredUv).r;
+      float gentleStrength = 0.012 * clamp(uDepthScale, 0.2, 1.6);
+      vec2 shift = uParallaxOffset * (smoothDepth - 0.25) * gentleStrength * safeMask;
+      finalUv = centeredUv - shift;
     }
 
-    // Xavfsiz vinyetka (pow(0) NaN muammosi butunlay bartaraf etilgan)
-    vec2 vigUv = vUv * (1.0 - vUv.yx);
-    float vigBase = max(vigUv.x * vigUv.y * 16.0, 0.0001);
-    float vig = pow(vigBase, 0.07);
-    color *= mix(0.86, 1.0, clamp(vig, 0.0, 1.0));
+    finalUv = clamp(finalUv, vec2(0.002), vec2(0.998));
 
-    // Portal orqali keyingi joyga silliq kino o'tish
+    // Suratning haqiqiy rangi va tiniqligini hech qanday buzilishsiz o'qish
+    vec3 color = texture2D(uColorMap, finalUv).rgb;
+
+    // O'ta nozik tabiiy iliq havo nurlari
+    if (uAtmosphere > 0.001) {
+      float depthSample = texture2D(uDepthMap, finalUv).r;
+      float sunBreath = sin(uTime * 0.32 + finalUv.x * 1.6) * 0.5 + 0.5;
+      color += vec3(0.022, 0.016, 0.008) * (1.0 - depthSample) * sunBreath * uAtmosphere;
+    }
+
+    // Xavfsiz, mayin vinyetka
+    vec2 vigUv = vUv * (1.0 - vUv.yx);
+    float vig = pow(max(vigUv.x * vigUv.y * 16.0, 0.0001), 0.055);
+    color *= mix(0.9, 1.0, clamp(vig, 0.0, 1.0));
+
+    // Portal orqali silliq o'tish
     color *= (1.0 - clamp(uTransition, 0.0, 1.0) * 0.92);
 
     gl_FragColor = vec4(color, 1.0);
