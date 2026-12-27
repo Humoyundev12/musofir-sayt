@@ -1,0 +1,26 @@
+# Bog'liqliklar va build fayllari
+node_modules
+dist
+dist-ssr
+*.local
+
+# Muhit va maxfiy fayllar (HECH QACHON repository'ga yuklamang!)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.cert
+secrets.*
+
+# Muharrir va tizim fayllari
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
