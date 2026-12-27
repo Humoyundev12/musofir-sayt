@@ -97,17 +97,17 @@ export function TourHud({
               type="button"
               onClick={onToggleViewStyle}
               className={`glass-button inline-flex h-11 items-center gap-2 rounded-full px-3.5 text-sm font-medium ${
-                viewStyle === 'third-person' ? 'border-amber-300/45 text-amber-100' : 'text-stone-200'
+                viewStyle === 'third-person-glb' ? 'border-amber-300/45 text-amber-100' : 'text-stone-200'
               }`}
               title={
-                viewStyle === 'third-person'
+                viewStyle === 'third-person-glb'
                   ? "O'z ko'zingiz (1-shaxs) rejimiga o'tish"
-                  : 'Sayohatchi (3-shaxs) rejimiga o‘tish'
+                  : 'Haqiqiy .glb odam modeli (3-shaxs) rejimiga o‘tish'
               }
             >
               <User className="h-4 w-4" />
               <span className="hidden md:inline">
-                {viewStyle === 'third-person' ? 'Sayohatchi' : 'O‘z ko‘zim'}
+                {viewStyle === 'third-person-glb' ? '3D model' : 'O‘z ko‘zim'}
               </span>
             </button>
           )}

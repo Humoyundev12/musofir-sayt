@@ -7,15 +7,18 @@ interface SettingsDrawerProps {
   mode: ViewMode
   settings: ComfortSettings
   depthSource: DepthSource
+  modelStatus: 'none' | 'loaded' | 'error'
   onClose: () => void
   onChangeMode: (mode: ViewMode) => void
   onChangeSettings: (next: ComfortSettings) => void
   onUploadDepthClick: () => void
   onClearCustomDepth: () => void
+  onUploadGlbClick: () => void
+  onClearGlb: () => void
 }
 
 const DEPTH_SOURCE_LABELS: Record<DepthSource, string> = {
-  'local-auto': 'Qurilmaning o‘zida (avtomatik)',
+  'local-auto': 'Avtomatik (to‘g‘ri chiziqlar saqlangan)',
   'user-custom': 'Siz yuklagan Depth Map',
   'remote-api': 'AI Depth Server',
 }
@@ -25,11 +28,14 @@ export function SettingsDrawer({
   mode,
   settings,
   depthSource,
+  modelStatus,
   onClose,
   onChangeMode,
   onChangeSettings,
   onUploadDepthClick,
   onClearCustomDepth,
+  onUploadGlbClick,
+  onClearGlb,
 }: SettingsDrawerProps) {
   if (!isOpen) return null
 
@@ -98,18 +104,6 @@ export function SettingsDrawer({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => onChangeSettings({ ...settings, cameraViewStyle: 'third-person' })}
-              className={`flex items-center gap-2 rounded-2xl border px-3 py-2.5 text-sm font-medium transition ${
-                settings.cameraViewStyle === 'third-person'
-                  ? 'border-amber-300/60 bg-amber-300/15 text-amber-100'
-                  : 'border-white/10 bg-white/5 text-stone-300 hover:bg-white/10'
-              }`}
-            >
-              <User className="h-4 w-4" />
-              Sayohatchi
-            </button>
-            <button
-              type="button"
               onClick={() => onChangeSettings({ ...settings, cameraViewStyle: 'first-person' })}
               className={`flex items-center gap-2 rounded-2xl border px-3 py-2.5 text-sm font-medium transition ${
                 settings.cameraViewStyle === 'first-person'
@@ -120,7 +114,43 @@ export function SettingsDrawer({
               <Sparkles className="h-4 w-4" />
               O‘z ko‘zim
             </button>
+            <button
+              type="button"
+              onClick={() => onChangeSettings({ ...settings, cameraViewStyle: 'third-person-glb' })}
+              className={`flex items-center gap-2 rounded-2xl border px-3 py-2.5 text-sm font-medium transition ${
+                settings.cameraViewStyle === 'third-person-glb'
+                  ? 'border-amber-300/60 bg-amber-300/15 text-amber-100'
+                  : 'border-white/10 bg-white/5 text-stone-300 hover:bg-white/10'
+              }`}
+            >
+              <User className="h-4 w-4" />
+              3D model (.glb)
+            </button>
           </div>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onUploadGlbClick}
+              className="glass-button inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-xs font-medium text-stone-100"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {modelStatus === 'loaded' ? 'Boshqa .glb yuklash' : 'Haqiqiy .glb odam yuklash'}
+            </button>
+            {modelStatus === 'loaded' && (
+              <button
+                type="button"
+                onClick={onClearGlb}
+                className="rounded-full border border-white/10 px-3 py-2 text-xs text-stone-300 hover:bg-white/10"
+              >
+                Olib tashlash
+              </button>
+            )}
+          </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-stone-400">
+            Multfilm o‘yinchoq olib tashlandi. Haqiqiy GTA uslubidagi inson ko‘rinishi uchun
+            rigged <code className="text-amber-200">.glb</code> model (masalan, Ready Player Me /
+            Mixamo) yuklashingiz mumkin — u faqat yer polida yuradi.
+          </p>
         </section>
       )}
 
@@ -196,17 +226,30 @@ export function SettingsDrawer({
         </div>
 
         {mode === 'depth-parallax' && (
-          <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
-            <span className="text-sm text-stone-200">Quyosh nuri va zarrachalar</span>
-            <input
-              type="checkbox"
-              checked={settings.subtleAtmosphere}
-              onChange={(e) =>
-                onChangeSettings({ ...settings, subtleAtmosphere: e.target.checked })
-              }
-              className="h-4 w-4 rounded accent-amber-300"
-            />
-          </label>
+          <div className="space-y-2">
+            <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
+              <span className="text-sm text-stone-200">Yer ustidagi qadam nishoni</span>
+              <input
+                type="checkbox"
+                checked={settings.showFloorMarker}
+                onChange={(e) =>
+                  onChangeSettings({ ...settings, showFloorMarker: e.target.checked })
+                }
+                className="h-4 w-4 rounded accent-amber-300"
+              />
+            </label>
+            <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
+              <span className="text-sm text-stone-200">Quyosh nuri va zarrachalar</span>
+              <input
+                type="checkbox"
+                checked={settings.subtleAtmosphere}
+                onChange={(e) =>
+                  onChangeSettings({ ...settings, subtleAtmosphere: e.target.checked })
+                }
+                className="h-4 w-4 rounded accent-amber-300"
+              />
+            </label>
+          </div>
         )}
       </section>
 

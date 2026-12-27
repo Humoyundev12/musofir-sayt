@@ -233,3 +233,34 @@ export function safeRevokeObjectUrl(url: string | null | undefined, isObjectUrl:
     }
   }
 }
+
+/**
+ * Ixtiyoriy haqiqiy 3D inson modeli (.glb) faylini magic-bytes orqali xavfsiz tekshirish.
+ * Haqiqiy binary GLB sarlavhasi "glTF" (0x67 0x6C 0x54 0x46) bilan boshlanadi.
+ */
+export async function validateGlbModelFile(
+  file: File,
+): Promise<ValidationResult<{ readonly objectUrl: string; readonly displayName: string }>> {
+  const maxBytes = 25 * 1024 * 1024
+  if (!file || file.size === 0) {
+    return { ok: false, error: "Tanlangan 3D model fayli bo'sh." }
+  }
+  if (file.size > maxBytes) {
+    return { ok: false, error: '3D model hajmi juda katta (maksimal 25 MB).' }
+  }
+  if (!file.name.toLowerCase().endsWith('.glb')) {
+    return { ok: false, error: 'Faqat .glb formatidagi haqiqiy 3D model qabul qilinadi.' }
+  }
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer())
+  const isGlb = head[0] === 0x67 && head[1] === 0x6c && head[2] === 0x54 && head[3] === 0x46
+  if (!isGlb) {
+    return { ok: false, error: "Fayl haqiqiy binary GLB 3D modeliga o'xshamayapti." }
+  }
+  return {
+    ok: true,
+    data: {
+      objectUrl: URL.createObjectURL(file),
+      displayName: sanitizeDisplayName(file.name),
+    },
+  }
+}

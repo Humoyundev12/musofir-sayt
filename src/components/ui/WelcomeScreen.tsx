@@ -115,11 +115,12 @@ export function WelcomeScreen({ onGoToUpload, onTrySample }: WelcomeScreenProps)
                 <UserCheck className="h-6 w-6" />
               </div>
               <h3 className="mb-2 text-lg font-semibold text-stone-50">
-                3. Sayohatchi bilan yuring
+                3. Yerda bemalol yuring
               </h3>
               <p className="text-sm leading-relaxed text-stone-300">
-                Nafis 3D sayohatchi (*odamcha*) siz qo‘shgan joylarga portal orqali kirib-chiqadi.
-                Xohlasangiz o‘z ko‘zingiz (1-shaxs) rejimiga ham o‘tasiz.
+                GTA uslubidagi silliq 1-shaxs yurish bilan manzillarni kezib chiqing yoki o‘zingiz
+                yuklagan haqiqiy <strong className="text-amber-100">.glb</strong> 3D inson modelini
+                ulab portal orqali kirib-chiqing.
               </p>
             </article>
           </div>

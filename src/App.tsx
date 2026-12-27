@@ -17,6 +17,7 @@ import { detectRecommendedViewMode } from './engine/textureUtils'
 import { ambientAudio } from './services/ambientAudio'
 import { requestRemoteDepthMap } from './services/sceneApi'
 import {
+  DEFAULT_WALK_BOUNDS,
   MAX_TOUR_SCENES,
   type ComfortSettings,
   type MoveInputState,
@@ -25,8 +26,16 @@ import {
   type TourStage,
   type ViewMode,
 } from './types/scene'
-import { safeRevokeObjectUrl, validateAndSanitizeImage } from './utils/security'
+import {
+  safeRevokeObjectUrl,
+  validateAndSanitizeImage,
+  validateGlbModelFile,
+} from './utils/security'
 
+/**
+ * Hovli namunasi uchun haqiqiy ochiq g'ishtli pol chegarasi:
+ * o'ngdagi tapchan/choynak va chap devor ustiga chiqib ketmaydi!
+ */
 const SAMPLE_SCENE: SceneAsset = {
   id: 'sample-hovli',
   title: 'Quyoshli o‘zbek hovlisi',
@@ -40,16 +49,26 @@ const SAMPLE_SCENE: SceneAsset = {
   recommendedMode: 'depth-parallax',
   isObjectUrl: false,
   isDepthObjectUrl: false,
+  walkBounds: {
+    zMin: 0.72,
+    zMax: 2.85,
+    nearLeft: -1.1,
+    nearRight: 0.12,
+    farLeft: -0.78,
+    farRight: -0.05,
+  },
+  portalXZ: [-0.42, 0.92],
 }
 
 const DEFAULT_COMFORT_SETTINGS: ComfortSettings = {
-  depthStrength: 1.05,
+  depthStrength: 0.9,
   moveSpeed: 0.85,
   lookSensitivity: 0.9,
   fov: 54,
   subtleAtmosphere: true,
-  cameraViewStyle: 'third-person',
+  cameraViewStyle: 'first-person',
   showControls: true,
+  showFloorMarker: true,
 }
 
 export function App() {
@@ -68,8 +87,12 @@ export function App() {
   const [isDraggingFile, setIsDraggingFile] = useState(false)
   const [notice, setNotice] = useState<SecurityNotice | null>(null)
   const [resetSignal, setResetSignal] = useState(0)
+  const [travelerModelUrl, setTravelerModelUrl] = useState<string | null>(null)
+  const [modelStatus, setModelStatus] = useState<'none' | 'loaded' | 'error'>('none')
 
   const depthInputRef = useRef<HTMLInputElement | null>(null)
+  const glbInputRef = useRef<HTMLInputElement | null>(null)
+  const travelerModelUrlRef = useRef<string | null>(null)
   const dragCounterRef = useRef(0)
   const noticeTimerRef = useRef<number | null>(null)
   const transitionRef = useRef(0)
@@ -84,6 +107,10 @@ export function App() {
   useEffect(() => {
     latestScenesRef.current = scenes
   }, [scenes])
+
+  useEffect(() => {
+    travelerModelUrlRef.current = travelerModelUrl
+  }, [travelerModelUrl])
 
   const activeScene = scenes[activeIndex] ?? null
   const nextScene =
@@ -105,6 +132,7 @@ export function App() {
         safeRevokeObjectUrl(s.imageUrl, s.isObjectUrl)
         safeRevokeObjectUrl(s.depthUrl, s.isDepthObjectUrl)
       })
+      safeRevokeObjectUrl(travelerModelUrlRef.current, true)
       ambientAudio.dispose()
       if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
     }
@@ -159,6 +187,8 @@ export function App() {
         recommendedMode: recommended,
         isObjectUrl: true,
         isDepthObjectUrl,
+        walkBounds: DEFAULT_WALK_BOUNDS,
+        portalXZ: [0, 0.92],
       }
 
       setScenes((prev) => {
@@ -317,6 +347,49 @@ export function App() {
     if (file) void handleCustomDepthFile(file)
   }
 
+  const handleGlbFile = useCallback(
+    async (file: File) => {
+      const result = await validateGlbModelFile(file)
+      if (!result.ok) {
+        showNotice('error', result.error)
+        return
+      }
+      setTravelerModelUrl((prev) => {
+        safeRevokeObjectUrl(prev, true)
+        return result.data.objectUrl
+      })
+      setSettings((prev) => ({ ...prev, cameraViewStyle: 'third-person-glb' }))
+      showNotice('info', `3D model yuklandi: ${result.data.displayName}`)
+    },
+    [showNotice],
+  )
+
+  const handleClearGlb = useCallback(() => {
+    setTravelerModelUrl((prev) => {
+      safeRevokeObjectUrl(prev, true)
+      return null
+    })
+    setModelStatus('none')
+    setSettings((prev) => ({ ...prev, cameraViewStyle: 'first-person' }))
+    showNotice('info', "O'z ko'zingiz (1-shaxs) rejimiga qaytildi.")
+  }, [showNotice])
+
+  const onGlbInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (file) void handleGlbFile(file)
+  }
+
+  const handleModelStatus = useCallback(
+    (status: 'none' | 'loaded' | 'error') => {
+      setModelStatus(status)
+      if (status === 'error') {
+        showNotice('error', "Yuklangan .glb 3D modelini o'qib bo'lmadi.")
+      }
+    },
+    [showNotice],
+  )
+
   const handleToggleAudio = useCallback(async () => {
     const playing = await ambientAudio.toggle()
     setIsAudioOn(playing)
@@ -386,6 +459,14 @@ export function App() {
           onChange={onDepthInputChange}
           aria-hidden="true"
         />
+        <input
+          ref={glbInputRef}
+          type="file"
+          accept=".glb"
+          className="hidden"
+          onChange={onGlbInputChange}
+          aria-hidden="true"
+        />
 
         {/* 1-bosqich: Xush kelibsiz va sayt nima haqida */}
         {stage === 'welcome' && (
@@ -417,11 +498,13 @@ export function App() {
               nextScene={nextScene}
               mode={mode}
               settings={settings}
+              travelerModelUrl={travelerModelUrl}
               moveInputRef={moveInputRef}
               resetSignal={resetSignal}
               isTransitioning={isTransitioning}
               transitionRef={transitionRef}
               onEnterPortal={() => transitionToScene(activeIndex + 1)}
+              onModelStatus={handleModelStatus}
               onSceneReady={handleSceneReady}
               onSceneError={handleSceneError}
             />
@@ -452,13 +535,23 @@ export function App() {
               onSelectScene={transitionToScene}
               onNextScene={() => transitionToScene(activeIndex + 1)}
               onPrevScene={() => transitionToScene(activeIndex - 1)}
-              onToggleViewStyle={() =>
+              onToggleViewStyle={() => {
+                if (settings.cameraViewStyle === 'first-person' && !travelerModelUrl) {
+                  setIsSettingsOpen(true)
+                  showNotice(
+                    'info',
+                    'Multfilm o‘yinchoq olib tashlandi. 3-shaxs yurish uchun Sozlamalardan haqiqiy .glb odam modelini yuklang.',
+                  )
+                  return
+                }
                 setSettings((prev) => ({
                   ...prev,
                   cameraViewStyle:
-                    prev.cameraViewStyle === 'third-person' ? 'first-person' : 'third-person',
+                    prev.cameraViewStyle === 'third-person-glb'
+                      ? 'first-person'
+                      : 'third-person-glb',
                 }))
-              }
+              }}
               onToggleControls={() =>
                 setSettings((prev) => ({ ...prev, showControls: !prev.showControls }))
               }
@@ -473,11 +566,14 @@ export function App() {
               mode={mode}
               settings={settings}
               depthSource={activeScene.depthSource}
+              modelStatus={modelStatus}
               onClose={() => setIsSettingsOpen(false)}
               onChangeMode={setMode}
               onChangeSettings={setSettings}
               onUploadDepthClick={() => depthInputRef.current?.click()}
               onClearCustomDepth={handleClearCustomDepth}
+              onUploadGlbClick={() => glbInputRef.current?.click()}
+              onClearGlb={handleClearGlb}
             />
           </>
         )}

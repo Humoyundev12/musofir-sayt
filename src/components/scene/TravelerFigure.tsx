@@ -1,30 +1,42 @@
-import { useEffect, useMemo, useRef, type MutableRefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { TravelerTelemetry } from '../../types/scene'
 
 interface TravelerFigureProps {
   visible: boolean
+  modelUrl: string | null
   telemetryRef: MutableRefObject<TravelerTelemetry>
   groundY: number
+  onModelStatus?: (status: 'none' | 'loaded' | 'error') => void
 }
 
 /**
- * Jiddiy, nafis, me'moriy-vizualizatsiya uslubidagi 3D sayohatchi figurasi ("odamcha").
- * Multfilm yuz/ko'zlarisiz — silliq iliq marvarid-oltin sirt, tabiiy yurish animatsiyasi,
- * yerdagi yumshoq soya va qadam halqasi bilan.
+ * Multfilm kapsula / kubiklardan MUTLAQO voz kechildi!
+ *
+ * - Agar foydalanuvchi haqiqiy rigged 3D inson modelini (.glb) yuklasa
+ *   (yoki public/models/traveler.glb qo'ysa), u silliq animatsiya, yerdagi
+ *   kontakt soya va chuqurlik bo'yicha real masshtab (uzoqlashganda kichrayish)
+ *   bilan yuradi.
+ * - Agar .glb model berilmagan bo'lsa, hech qanday multfilm o'yinchoq chizilmaydi —
+ *   faqat GTA / Matterport uslubidagi nafis yer ustidagi qadam halqasi ko'rinadi.
  */
-export function TravelerFigure({ visible, telemetryRef, groundY }: TravelerFigureProps) {
+export function TravelerFigure({
+  visible,
+  modelUrl,
+  telemetryRef,
+  groundY,
+  onModelStatus,
+}: TravelerFigureProps) {
   const rootRef = useRef<THREE.Group | null>(null)
-  const bodyRef = useRef<THREE.Group | null>(null)
-  const leftLegRef = useRef<THREE.Group | null>(null)
-  const rightLegRef = useRef<THREE.Group | null>(null)
-  const leftArmRef = useRef<THREE.Group | null>(null)
-  const rightArmRef = useRef<THREE.Group | null>(null)
-  const ringRef = useRef<THREE.Mesh | null>(null)
-  const walkPhase = useRef(0)
+  const [gltf, setGltf] = useState<GLTF | null>(null)
+  const mixerRef = useRef<THREE.AnimationMixer | null>(null)
+  const walkActionRef = useRef<THREE.AnimationAction | null>(null)
+  const idleActionRef = useRef<THREE.AnimationAction | null>(null)
+  const currentWeightRef = useRef(0)
 
-  // Yumshoq kontakt soya teksturasi (Canvas orqali — tashqi fayl talab qilmaydi)
+  // Yumshoq kontakt soya teksturasi
   const shadowTexture = useMemo(() => {
     const canvas = document.createElement('canvas')
     canvas.width = 128
@@ -32,8 +44,8 @@ export function TravelerFigure({ visible, telemetryRef, groundY }: TravelerFigur
     const ctx = canvas.getContext('2d')
     if (ctx) {
       const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 60)
-      grad.addColorStop(0, 'rgba(0, 0, 0, 0.52)')
-      grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.22)')
+      grad.addColorStop(0, 'rgba(0, 0, 0, 0.58)')
+      grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.24)')
       grad.addColorStop(1, 'rgba(0, 0, 0, 0)')
       ctx.fillStyle = grad
       ctx.fillRect(0, 0, 128, 128)
@@ -43,186 +55,149 @@ export function TravelerFigure({ visible, telemetryRef, groundY }: TravelerFigur
     return tex
   }, [])
 
-  // Tabiiy, jiddiy materiallar
-  const coatMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#232833',
-        roughness: 0.42,
-        metalness: 0.18,
-      }),
-    [],
-  )
-
-  const accentMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#e5c17d',
-        roughness: 0.3,
-        metalness: 0.55,
-        emissive: '#6e4e18',
-        emissiveIntensity: 0.22,
-      }),
-    [],
-  )
-
-  const skinMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#eadfcb',
-        roughness: 0.5,
-        metalness: 0.08,
-      }),
-    [],
-  )
-
   useEffect(() => {
     return () => {
       shadowTexture.dispose()
-      coatMat.dispose()
-      accentMat.dispose()
-      skinMat.dispose()
     }
-  }, [shadowTexture, coatMat, accentMat, skinMat])
+  }, [shadowTexture])
 
-  useFrame((state, rawDelta) => {
+  // Haqiqiy GLB inson modelini yuklash
+  useEffect(() => {
+    if (!modelUrl) {
+      setGltf(null)
+      onModelStatus?.('none')
+      return
+    }
+
+    let cancelled = false
+    const loader = new GLTFLoader()
+
+    loader.load(
+      modelUrl,
+      (loaded) => {
+        if (cancelled) return
+
+        // Modelni oyoq tagi y=0 da turadigan va bo'yi ~1.55 birlik qilib normallashtirish
+        const box = new THREE.Box3().setFromObject(loaded.scene)
+        const size = new THREE.Vector3()
+        const center = new THREE.Vector3()
+        box.getSize(size)
+        box.getCenter(center)
+
+        const targetHeight = 1.55
+        const scale = size.y > 0.001 ? targetHeight / size.y : 1
+        loaded.scene.scale.setScalar(scale)
+        loaded.scene.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale)
+
+        loaded.scene.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.castShadow = true
+            child.receiveShadow = true
+          }
+        })
+
+        // Walk va Idle animatsiyalarini avtomatik topish
+        const mixer = new THREE.AnimationMixer(loaded.scene)
+        mixerRef.current = mixer
+
+        const clips = loaded.animations
+        const walkClip =
+          clips.find((c) => /walk|run|jog/i.test(c.name)) ?? clips[0] ?? null
+        const idleClip =
+          clips.find((c) => /idle|stand|breath/i.test(c.name)) ?? null
+
+        if (walkClip) {
+          const action = mixer.clipAction(walkClip)
+          action.enabled = true
+          action.setEffectiveWeight(0)
+          action.play()
+          walkActionRef.current = action
+        } else {
+          walkActionRef.current = null
+        }
+
+        if (idleClip && idleClip !== walkClip) {
+          const action = mixer.clipAction(idleClip)
+          action.enabled = true
+          action.setEffectiveWeight(1)
+          action.play()
+          idleActionRef.current = action
+        } else {
+          idleActionRef.current = null
+        }
+
+        setGltf(loaded)
+        onModelStatus?.('loaded')
+      },
+      undefined,
+      () => {
+        if (!cancelled) {
+          setGltf(null)
+          onModelStatus?.('error')
+        }
+      },
+    )
+
+    return () => {
+      cancelled = true
+      if (mixerRef.current) {
+        mixerRef.current.stopAllAction()
+        mixerRef.current = null
+      }
+      walkActionRef.current = null
+      idleActionRef.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelUrl])
+
+  useFrame((_state, rawDelta) => {
     const root = rootRef.current
-    if (!root || !visible) return
+    if (!root || !visible || !gltf) return
 
     const delta = Math.min(rawDelta, 0.05)
     const tel = telemetryRef.current
 
-    root.position.set(tel.x, groundY, tel.z)
+    // Oyoqlari har doim yer sathida (groundY) va chuqurlikka qarab real masshtabda
+    const perspScale = tel.depthScale
+    const perspectiveGroundY = groundY + (1 - perspScale) * 0.42
+    root.position.set(tel.x, perspectiveGroundY, tel.z)
+    root.scale.setScalar(perspScale)
 
-    // Sayohatchi yurayotgan yo'nalishga silliq buriladi
+    // Harakat yo'nalishiga silliq burilish
     let angleDiff = tel.facingYaw - root.rotation.y
     while (angleDiff > Math.PI) angleDiff -= Math.PI * 2
     while (angleDiff < -Math.PI) angleDiff += Math.PI * 2
     root.rotation.y += angleDiff * (1 - Math.exp(-delta * 10))
 
-    // Yurish sikli
-    const moveFactor = Math.min(1, tel.speed * 1.4)
-    if (tel.isMoving) {
-      walkPhase.current += delta * (4.8 + tel.speed * 4.5)
-    } else {
-      // To'xtaganda oyoq-qo'llarni tabiiy tinch holatga qaytarish
-      walkPhase.current += delta * 1.6
+    // Walk / Idle animatsiyalarni silliq aralashtirish
+    const targetWeight = tel.isMoving ? 1 : 0
+    currentWeightRef.current = THREE.MathUtils.lerp(
+      currentWeightRef.current,
+      targetWeight,
+      1 - Math.exp(-delta * 8),
+    )
+    if (walkActionRef.current) {
+      walkActionRef.current.setEffectiveWeight(currentWeightRef.current)
     }
-
-    const stride = Math.sin(walkPhase.current) * 0.52 * moveFactor
-    const bounce = Math.abs(Math.sin(walkPhase.current)) * 0.045 * moveFactor
-    const breathe = Math.sin(state.clock.elapsedTime * 1.8) * 0.012 * (1 - moveFactor)
-
-    if (bodyRef.current) {
-      bodyRef.current.position.y = bounce + breathe
-      bodyRef.current.rotation.x = moveFactor * 0.06
+    if (idleActionRef.current) {
+      idleActionRef.current.setEffectiveWeight(1 - currentWeightRef.current)
     }
-    if (leftLegRef.current) leftLegRef.current.rotation.x = stride
-    if (rightLegRef.current) rightLegRef.current.rotation.x = -stride
-    if (leftArmRef.current) leftArmRef.current.rotation.x = -stride * 0.72
-    if (rightArmRef.current) rightArmRef.current.rotation.x = stride * 0.72
-
-    // Yerdagi nafis oltin qadam halqasi
-    if (ringRef.current) {
-      const pulse = 1 + Math.sin(state.clock.elapsedTime * 2.4) * 0.06 + moveFactor * 0.14
-      ringRef.current.scale.set(pulse, pulse, 1)
-      const mat = ringRef.current.material as THREE.MeshBasicMaterial
-      mat.opacity = 0.24 + moveFactor * 0.22
+    if (mixerRef.current) {
+      mixerRef.current.update(delta * (0.85 + tel.speed * 0.45))
     }
   })
 
-  if (!visible) return null
-
-  const isMobile =
-    typeof window !== 'undefined' && window.innerWidth < 768
-  const figureScale = isMobile ? 0.88 : 0.78
+  if (!visible || !gltf) return null
 
   return (
     <group ref={rootRef} position={[0, groundY, 2.0]}>
-      {/* Yerdagi yumshoq soya */}
+      {/* Yerdagi yumshoq soya (oyoq tagiga yopishgan) */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]}>
         <planeGeometry args={[0.92, 0.92]} />
         <meshBasicMaterial map={shadowTexture} transparent depthWrite={false} />
       </mesh>
 
-      {/* Nozik oltin orientir halqasi */}
-      <mesh ref={ringRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.015, 0]}>
-        <ringGeometry args={[0.3, 0.34, 48]} />
-        <meshBasicMaterial color="#e8c27a" transparent opacity={0.28} depthWrite={false} />
-      </mesh>
-
-      {/* Sayohatchi tanasi (telefonda aniqroq ko'rinishi uchun biroz yirikroq) */}
-      <group ref={bodyRef} scale={figureScale}>
-        {/* Chap oyoq */}
-        <group ref={leftLegRef} position={[-0.1, 0.72, 0]}>
-          <mesh position={[0, -0.34, 0]} material={coatMat}>
-            <capsuleGeometry args={[0.072, 0.5, 8, 16]} />
-          </mesh>
-          <mesh position={[0, -0.66, -0.04]} material={accentMat}>
-            <boxGeometry args={[0.13, 0.07, 0.22]} />
-          </mesh>
-        </group>
-
-        {/* O'ng oyoq */}
-        <group ref={rightLegRef} position={[0.1, 0.72, 0]}>
-          <mesh position={[0, -0.34, 0]} material={coatMat}>
-            <capsuleGeometry args={[0.072, 0.5, 8, 16]} />
-          </mesh>
-          <mesh position={[0, -0.66, -0.04]} material={accentMat}>
-            <boxGeometry args={[0.13, 0.07, 0.22]} />
-          </mesh>
-        </group>
-
-        {/* Ko'krak / palto */}
-        <mesh position={[0, 1.04, 0]} material={coatMat}>
-          <capsuleGeometry args={[0.19, 0.42, 10, 20]} />
-        </mesh>
-
-        {/* Yelkada nozik sharf / yoqa urg'usi */}
-        <mesh position={[0, 1.32, 0]} material={accentMat} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.155, 0.036, 12, 28]} />
-        </mesh>
-
-        {/* Sayohatchi ryukzaki (orqada ko'rinib turadi, chunki u manzillarga qarab yuradi!) */}
-        <mesh position={[0, 1.08, 0.19]} material={accentMat}>
-          <boxGeometry args={[0.25, 0.34, 0.14]} />
-        </mesh>
-        <mesh position={[0, 1.18, 0.265]} material={coatMat}>
-          <boxGeometry args={[0.18, 0.05, 0.025]} />
-        </mesh>
-
-        {/* Chap qo'l */}
-        <group ref={leftArmRef} position={[-0.25, 1.24, 0]}>
-          <mesh position={[0, -0.25, 0]} material={coatMat}>
-            <capsuleGeometry args={[0.052, 0.38, 8, 14]} />
-          </mesh>
-          <mesh position={[0, -0.49, 0]} material={skinMat}>
-            <sphereGeometry args={[0.052, 12, 12]} />
-          </mesh>
-        </group>
-
-        {/* O'ng qo'l */}
-        <group ref={rightArmRef} position={[0.25, 1.24, 0]}>
-          <mesh position={[0, -0.25, 0]} material={coatMat}>
-            <capsuleGeometry args={[0.052, 0.38, 8, 14]} />
-          </mesh>
-          <mesh position={[0, -0.49, 0]} material={skinMat}>
-            <sphereGeometry args={[0.052, 12, 12]} />
-          </mesh>
-        </group>
-
-        {/* Bo'yin va bosh (multfilm detallarisiz, silliq va jiddiy) */}
-        <mesh position={[0, 1.4, 0]} material={skinMat}>
-          <cylinderGeometry args={[0.055, 0.065, 0.1, 14]} />
-        </mesh>
-        <mesh position={[0, 1.56, 0]} material={skinMat}>
-          <sphereGeometry args={[0.135, 24, 24]} />
-        </mesh>
-        {/* Nafis soch/bosh qismi (orqadan juda tabiiy ko'rinadi) */}
-        <mesh position={[0, 1.6, 0.025]} material={coatMat}>
-          <sphereGeometry args={[0.138, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.56]} />
-        </mesh>
-      </group>
+      <primitive object={gltf.scene} />
     </group>
   )
 }

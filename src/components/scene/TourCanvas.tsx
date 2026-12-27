@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { AtmosphereMotes } from './AtmosphereMotes'
 import { CameraController } from './CameraController'
 import { DepthParallaxScene } from './DepthParallaxScene'
+import { GroundWalkMarker } from './GroundWalkMarker'
 import { PanoramaScene } from './PanoramaScene'
 import { ScenePortal } from './ScenePortal'
 import { TravelerFigure } from './TravelerFigure'
@@ -20,44 +21,58 @@ interface TourCanvasProps {
   nextScene: SceneAsset | null
   mode: ViewMode
   settings: ComfortSettings
+  travelerModelUrl: string | null
   moveInputRef: MutableRefObject<MoveInputState>
   resetSignal: number
   isTransitioning: boolean
   transitionRef: MutableRefObject<number>
   onEnterPortal: () => void
+  onModelStatus: (status: 'none' | 'loaded' | 'error') => void
   onSceneReady: () => void
   onSceneError: (message: string) => void
 }
 
-const GROUND_Y = -1.18
-const PORTAL_POS: [number, number, number] = [0, 0, 0.88]
+const GROUND_Y = -1.26
 
 export function TourCanvas({
   scene,
   nextScene,
   mode,
   settings,
+  travelerModelUrl,
   moveInputRef,
   resetSignal,
   isTransitioning,
   transitionRef,
   onEnterPortal,
+  onModelStatus,
   onSceneReady,
   onSceneError,
 }: TourCanvasProps) {
   const parallaxOffsetRef = useRef(new THREE.Vector2(0, 0))
-  const zoomFactorRef = useRef(1.04)
+  const zoomFactorRef = useRef(1.03)
   const travelerRef = useRef<TravelerTelemetry>({
     x: 0,
-    z: 2.05,
+    z: scene.walkBounds.zMax - 0.35,
     facingYaw: 0,
     speed: 0,
     isMoving: false,
+    depthScale: 0.95,
   })
   const [contextLost, setContextLost] = useState(false)
+  const [hasLoadedModel, setHasLoadedModel] = useState(false)
+
   const isMobile =
     typeof window !== 'undefined' &&
     (window.innerWidth < 768 || window.matchMedia?.('(pointer: coarse)').matches)
+
+  const handleModelStatus = useCallback(
+    (status: 'none' | 'loaded' | 'error') => {
+      setHasLoadedModel(status === 'loaded')
+      onModelStatus(status)
+    },
+    [onModelStatus],
+  )
 
   const handleCreated = useCallback(
     ({ gl }: { gl: THREE.WebGLRenderer }) => {
@@ -78,12 +93,14 @@ export function TourCanvas({
     [onSceneError, onSceneReady],
   )
 
+  const portalPos: [number, number, number] = [scene.portalXZ[0], 0, scene.portalXZ[1]]
+
   return (
     <div className="relative h-full w-full touch-none bg-[#07090d]">
       <Canvas
         dpr={isMobile ? [1, 1.5] : [1, 2]}
         camera={{
-          position: [0, 0.02, mode === 'panorama-360' ? 0.01 : 4.4],
+          position: [0, 0, mode === 'panorama-360' ? 0.01 : 4.25],
           fov: mode === 'panorama-360' ? 68 : isMobile ? Math.max(settings.fov, 60) : settings.fov,
           near: 0.05,
           far: 120,
@@ -98,23 +115,25 @@ export function TourCanvas({
       >
         <color attach="background" args={['#07090d']} />
 
-        {/* Tabiiy yumshoq yorug'lik (sayohatchi figurasi uchun) */}
-        <hemisphereLight args={['#fff3db', '#1c2433', 1.15]} />
-        <directionalLight position={[3, 4, 5]} intensity={1.45} color="#ffe8be" />
-        <directionalLight position={[-3, 1, 2]} intensity={0.45} color="#a9c5f0" />
+        {/* Yumshoq tabiiy yorug'lik (haqiqiy .glb model uchun) */}
+        <hemisphereLight args={['#fff5e2', '#1c2433', 1.25]} />
+        <directionalLight position={[3, 5, 5]} intensity={1.5} color="#ffebc5" />
+        <directionalLight position={[-3, 2, 2]} intensity={0.45} color="#a9c5f0" />
 
         <CameraController
           mode={mode}
           settings={settings}
+          walkBounds={scene.walkBounds}
           moveInputRef={moveInputRef}
           travelerRef={travelerRef}
           resetSignal={resetSignal}
           parallaxOffsetRef={parallaxOffsetRef}
           zoomFactorRef={zoomFactorRef}
           hasPortal={mode === 'depth-parallax' && Boolean(nextScene)}
-          portalPosition={[PORTAL_POS[0], PORTAL_POS[2]]}
+          portalPosition={[portalPos[0], portalPos[2]]}
           onEnterPortal={onEnterPortal}
           isTransitioning={isTransitioning}
+          hasRealGlbModel={hasLoadedModel}
         />
 
         {mode === 'panorama-360' ? (
@@ -131,24 +150,32 @@ export function TourCanvas({
               onError={onSceneError}
             />
 
-            {/* Sayohatchi figurasi ("odamcha") */}
-            <TravelerFigure
-              visible={settings.cameraViewStyle === 'third-person'}
+            {/* Nafis yer ustidagi qadam nishoni (mebel ustiga chiqmasdan pol chizig'ida!) */}
+            <GroundWalkMarker
+              visible={settings.showFloorMarker}
               telemetryRef={travelerRef}
               groundY={GROUND_Y}
             />
 
-            {/* Keyingi orzudagi joyga olib o'tuvchi portal (2–4 ta rasm qo'shilganda) */}
+            {/* Haqiqiy rigged .glb inson modeli (multfilm kapsula o'yinchoq YO'Q!) */}
+            <TravelerFigure
+              visible={settings.cameraViewStyle === 'third-person-glb'}
+              modelUrl={travelerModelUrl}
+              telemetryRef={travelerRef}
+              groundY={GROUND_Y}
+              onModelStatus={handleModelStatus}
+            />
+
+            {/* Keyingi orzudagi manzilga portal (faqat pol yo'lakchasida joylashadi) */}
             {nextScene && (
               <ScenePortal
                 nextScene={nextScene}
                 groundY={GROUND_Y}
-                position={PORTAL_POS}
+                position={portalPos}
                 onClickPortal={onEnterPortal}
               />
             )}
 
-            {/* Tirik muhit uchun o'ta nozik quyosh chang zarrachalari */}
             <AtmosphereMotes visible={settings.subtleAtmosphere} />
           </>
         )}
