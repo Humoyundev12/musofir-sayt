@@ -133,6 +133,10 @@ export function TravelerFigure({ visible, telemetryRef, groundY }: TravelerFigur
 
   if (!visible) return null
 
+  const isMobile =
+    typeof window !== 'undefined' && window.innerWidth < 768
+  const figureScale = isMobile ? 0.88 : 0.78
+
   return (
     <group ref={rootRef} position={[0, groundY, 2.0]}>
       {/* Yerdagi yumshoq soya */}
@@ -147,8 +151,8 @@ export function TravelerFigure({ visible, telemetryRef, groundY }: TravelerFigur
         <meshBasicMaterial color="#e8c27a" transparent opacity={0.28} depthWrite={false} />
       </mesh>
 
-      {/* Sayohatchi tanasi */}
-      <group ref={bodyRef} scale={0.78}>
+      {/* Sayohatchi tanasi (telefonda aniqroq ko'rinishi uchun biroz yirikroq) */}
+      <group ref={bodyRef} scale={figureScale}>
         {/* Chap oyoq */}
         <group ref={leftLegRef} position={[-0.1, 0.72, 0]}>
           <mesh position={[0, -0.34, 0]} material={coatMat}>

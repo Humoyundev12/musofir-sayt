@@ -62,8 +62,11 @@ export function TourHud({
 
   return (
     <>
-      {/* Yuqori nafis bar */}
-      <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2.5 p-4 sm:p-5">
+      {/* Yuqori nafis bar (safe-area qo'llab-quvvatlanadi) */}
+      <header
+        className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 sm:p-5"
+        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
+      >
         <div className="pointer-events-auto flex items-center gap-2">
           <button
             type="button"
@@ -166,13 +169,16 @@ export function TourHud({
         </div>
       </header>
 
-      {/* Pastki qism: manzillar paneli (1–4 ta joy) + ixcham kompas tugmalari */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between gap-4 p-4 sm:p-6">
+      {/* Pastki qism: telefonda qulay va ustma-ust tushmaydigan manzillar paneli + kompas */}
+      <div
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between gap-3 px-3.5 py-3.5 sm:p-6"
+        style={{ paddingBottom: 'max(0.9rem, env(safe-area-inset-bottom))' }}
+      >
         {/* Joylar o'rtasida sayohat qilish strip'i */}
         {scenes.length > 1 ? (
           <nav
             aria-label="Yuklangan joylar"
-            className="glass-panel pointer-events-auto flex max-w-[calc(100vw-11rem)] items-center gap-1.5 overflow-x-auto rounded-full p-1.5 sm:max-w-xl"
+            className="glass-panel pointer-events-auto flex max-w-[calc(100vw-9.5rem)] items-center gap-1 overflow-x-auto rounded-full p-1 sm:max-w-xl sm:gap-1.5 sm:p-1.5"
           >
             <button
               type="button"
@@ -190,7 +196,7 @@ export function TourHud({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectScene(idx)}
-                  className={`flex shrink-0 items-center gap-2 rounded-full p-1 pr-3 text-xs font-medium transition sm:text-sm ${
+                  className={`flex shrink-0 items-center gap-1.5 rounded-full p-1 text-xs font-medium transition sm:gap-2 sm:pr-3 sm:text-sm ${
                     isActive
                       ? 'bg-amber-300/20 text-amber-100 ring-1 ring-amber-300/50'
                       : 'text-stone-300 hover:bg-white/10'
@@ -198,10 +204,10 @@ export function TourHud({
                 >
                   <img
                     src={item.imageUrl}
-                    alt=""
+                    alt={item.title}
                     className="h-7 w-7 rounded-full object-cover ring-1 ring-white/20"
                   />
-                  <span className="max-w-[90px] truncate sm:max-w-[120px]">{item.title}</span>
+                  <span className="hidden max-w-[110px] truncate sm:inline">{item.title}</span>
                 </button>
               )
             })}
@@ -222,7 +228,9 @@ export function TourHud({
         )}
 
         {/* Ixcham, nafis kompas yurish tugmalari */}
-        <TouchControls mode={mode} visible={showControls} moveInputRef={moveInputRef} />
+        <div className="ml-auto shrink-0">
+          <TouchControls mode={mode} visible={showControls} moveInputRef={moveInputRef} />
+        </div>
       </div>
     </>
   )

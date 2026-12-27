@@ -55,6 +55,9 @@ export function TourCanvas({
     isMoving: false,
   })
   const [contextLost, setContextLost] = useState(false)
+  const isMobile =
+    typeof window !== 'undefined' &&
+    (window.innerWidth < 768 || window.matchMedia?.('(pointer: coarse)').matches)
 
   const handleCreated = useCallback(
     ({ gl }: { gl: THREE.WebGLRenderer }) => {
@@ -76,17 +79,17 @@ export function TourCanvas({
   )
 
   return (
-    <div className="relative h-full w-full bg-[#07090d]">
+    <div className="relative h-full w-full touch-none bg-[#07090d]">
       <Canvas
-        dpr={[1, 2]}
+        dpr={isMobile ? [1, 1.5] : [1, 2]}
         camera={{
           position: [0, 0.02, mode === 'panorama-360' ? 0.01 : 4.4],
-          fov: mode === 'panorama-360' ? 68 : settings.fov,
+          fov: mode === 'panorama-360' ? 68 : isMobile ? Math.max(settings.fov, 60) : settings.fov,
           near: 0.05,
           far: 120,
         }}
         gl={{
-          antialias: true,
+          antialias: !isMobile,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.0,

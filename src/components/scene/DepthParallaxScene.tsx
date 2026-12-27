@@ -165,11 +165,13 @@ export function DepthParallaxScene({
     mat.uniforms.uTransition.value = transitionRef.current
   })
 
+  const isMobile = size.width < 768
+
   if (!colorTexture || !depthTexture) return null
 
   return (
     <mesh position={[0, 0, -0.35]} frustumCulled={false}>
-      <planeGeometry args={[planeSize.width, planeSize.height, 112, 72]} />
+      <planeGeometry args={[planeSize.width, planeSize.height, isMobile ? 72 : 112, isMobile ? 48 : 72]} />
       <shaderMaterial
         ref={materialRef}
         vertexShader={DEPTH_PARALLAX_VERTEX_SHADER}
